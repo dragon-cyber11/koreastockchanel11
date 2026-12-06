@@ -38,6 +38,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 이벤트 시점 커밋이 아니라 브랜치 최신을 받아야 직전 실행의 발행 기록이 보인다
+          ref: ${{ github.ref_name }}
 
       - uses: actions/setup-python@v5
         with:
@@ -89,6 +92,15 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .state/posted.json
-          git diff --cached --quiet || git commit -m "posted: $(date -u +%F) 발행 기록"
-          git push || (git pull --rebase && git push)
+          cp .state/posted.json /tmp/mine.json
+          for i in 1 2 3 4 5; do
+            git fetch -q origin "${GITHUB_REF_NAME}"
+            git reset -q --hard "origin/${GITHUB_REF_NAME}"
+            python scripts/merge_state.py /tmp/mine.json .state/posted.json
+            git add .state/posted.json
+            git diff --cached --quiet && exit 0
+            git commit -q -m "posted: $(date -u +%F) 발행 기록"
+            git push -q origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            sleep $((i * 3))
+          done
+          exit 1
