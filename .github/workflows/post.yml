@@ -75,6 +75,14 @@ jobs:
           ARGS=""
           if [ -n "${{ github.event.inputs.code }}" ]; then ARGS="$ARGS --code ${{ github.event.inputs.code }}"; fi
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          # trigger.txt 푸시 실행: 파일 안의 dry-run / force / code=XXXXXX 를 옵션으로 사용
+          if [ "${{ github.event_name }}" = "push" ]; then
+            grep -qw "dry-run" .github/trigger.txt && ARGS="$ARGS --dry-run"
+            grep -qw "force" .github/trigger.txt && ARGS="$ARGS --force"
+            C=$(grep -oE "code=[0-9A-Z]{6}" .github/trigger.txt | cut -d= -f2 || true)
+            [ -n "$C" ] && ARGS="$ARGS --code $C"
+          fi
+          echo "옵션: $ARGS"
           python main.py $ARGS
 
       - name: 미리보기·디버그 파일 보관
