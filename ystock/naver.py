@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 
 import requests
 
+from . import dart
+
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
@@ -120,6 +122,10 @@ class StockData:
     annual: dict  # {"columns":[...], "rows":[(title,[...])]}
     quarter: dict
     newly_listed: bool = False
+    market_status: str = ""  # OPEN / CLOSE
+    deal_trend: list[dict] = field(default_factory=list)  # 최근 일별 외국인·기관·개인 순매수
+    disclosures: list[dict] = field(default_factory=list)  # DART 최근 공시
+    peer_table: list[dict] = field(default_factory=list)  # 동일업종 시세
     extra: dict = field(default_factory=dict)
 
 
@@ -183,6 +189,26 @@ def _news(code: str, n: int = 5) -> list[dict]:
     return items[:n]
 
 
+def _related_news(name: str, items: list[dict]) -> list[dict]:
+    """종목명이 제목이나 본문에 들어간 기사만 남긴다 (시장 전체 시황 기사 제외)."""
+    key = name.replace(" ", "")
+    return [n for n in items if key in (n["title"] + n["body"]).replace(" ", "")]
+
+
+def _deal_trend(integ: dict) -> list[dict]:
+    out = []
+    for x in (integ.get("dealTrendInfos") or [])[:5]:
+        out.append({
+            "date": x.get("bizdate", ""),
+            "foreign": int(_num(x.get("foreignerPureBuyQuant")) or 0),
+            "organ": int(_num(x.get("organPureBuyQuant")) or 0),
+            "individual": int(_num(x.get("individualPureBuyQuant")) or 0),
+            "foreign_ratio": x.get("foreignerHoldRatio", ""),
+            "close": x.get("closePrice", ""),
+        })
+    return out
+
+
 def fetch(code: str) -> StockData:
     basic = _json(f"{M_API}/stock/{code}/basic")
     integ = _json(f"{M_API}/stock/{code}/integration")
@@ -205,9 +231,12 @@ def fetch(code: str) -> StockData:
             industry_name = (g.get("groupInfo") or {}).get("name")
         except RuntimeError:
             pass
-    peers = [p["stockName"] for p in integ.get("industryCompareInfo") or []
-             if p.get("itemCode") != code][:5]
+    peer_rows = [p for p in integ.get("industryCompareInfo") or [] if p.get("itemCode") != code][:5]
+    peers = [p["stockName"] for p in peer_rows]
+    peer_table = [{"name": p["stockName"], "price": p.get("closePrice", "-"),
+                   "change_pct": p.get("fluctuationsRatio", "-")} for p in peer_rows]
 
+    all_news = _news(code, 15)
     try:
         rank = _market_cap_rank(code, market_en)
     except RuntimeError:
@@ -226,9 +255,15 @@ def fetch(code: str) -> StockData:
         infos=infos,
         industry_name=industry_name,
         peers=peers,
-        news=_news(code),
+        news=_related_news(basic["stockName"], all_news)[:5],
         daily=_daily(code),
         annual=_finance(code, "annual"),
         quarter=_finance(code, "quarter"),
         newly_listed=bool(basic.get("newlyListed")),
+        market_status=basic.get("marketStatus", ""),
+        deal_trend=_deal_trend(integ),
+        disclosures=dart.recent(code),
+        peer_table=peer_table,
+        extra={"market_news": [n for n in all_news
+                               if n not in _related_news(basic["stockName"], all_news)][:3]},
     )

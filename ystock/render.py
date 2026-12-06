@@ -24,8 +24,34 @@ def today() -> str:
     return datetime.now(KST).strftime("%Y-%m-%d")
 
 
-def title(d: StockData) -> str:
-    return f"{d.name}({d.code}) HOT 이슈 종목 분석 및 의견({today()})"
+def title(d: StockData, keyword: str = "") -> str:
+    kw = f" {keyword} -" if keyword else ""
+    return f"{d.name}({d.code}){kw} HOT 이슈 종목 분석 및 의견({today()})"
+
+
+def _as_of(d: StockData) -> str:
+    try:
+        t = datetime.fromisoformat(d.traded_at).astimezone(KST)
+    except ValueError:
+        return ""
+    if d.market_status == "OPEN":
+        return t.strftime("%m월 %d일 %H:%M 장중 기준")
+    return t.strftime("%m월 %d일 종가 기준")
+
+
+TABLE = ('<table style="border-collapse: collapse; width: 100%;" border="1" data-ke-align="alignLeft">'
+         "<tbody>{}</tbody></table>")
+
+
+def _tr(cells: list[str], head: bool = False) -> str:
+    tag = "th" if head else "td"
+    style = ' style="background-color:#f3f4f6;"' if head else ""
+    return "<tr>" + "".join(f"<{tag}{style}>{c}</{tag}>" for c in cells) + "</tr>"
+
+
+def _signed(n: int) -> str:
+    color = "#e0352b" if n > 0 else "#1f5fd1" if n < 0 else "#333"
+    return f'<span style="color:{color};">{n:+,}</span>'
 
 
 def _img(key: str) -> str:
@@ -48,7 +74,7 @@ def body(d: StockData, ai: dict, images: set[str]) -> str:
         f"<b>현재가: {d.price:,}원 ({sign}{d.change:,}원, {sign}{d.change_pct:.2f}%)</b>",
         f"<b>시가총액: {escape(d.market_cap_text)}원{rank}</b>",
         f"<b>투자의견: {escape(ai['opinion'])}</b>",
-    ])))
+    ] + ([f"<b>기준: {_as_of(d)}</b>"] if _as_of(d) else []))))
     if "chart_200" in images:
         parts.append(_img("chart_200"))
     parts.append(P.format(f"<br /><b>{escape(ai['move_label'])}:</b> {escape(ai['move_reason'])}"))
@@ -59,6 +85,26 @@ def body(d: StockData, ai: dict, images: set[str]) -> str:
         parts.append(_img("chart_30"))
     parts.append(P.format("<br />" + escape(ai["outlook"])))
     parts.append(GAP)
+
+    if d.disclosures:
+        parts.append(H3.format(f"{n} 최근 공시"))
+        rows = [_tr(["날짜", "공시 제목", "제출인"], head=True)]
+        for x in d.disclosures[:6]:
+            link = f'<a href="{escape(x["url"], quote=True)}">{escape(x["title"])}</a>'
+            rows.append(_tr([x["date"], link, escape(x["filer"])]))
+        parts.append(TABLE.format("".join(rows)))
+        parts.append(GAP)
+
+    if d.deal_trend:
+        parts.append(H3.format(f"{n} 투자자별 매매 동향"))
+        rows = [_tr(["날짜", "외국인", "기관", "개인", "외국인 보유율"], head=True)]
+        for x in d.deal_trend:
+            dt = f"{x['date'][4:6]}.{x['date'][6:]}" if len(x["date"]) == 8 else x["date"]
+            rows.append(_tr([dt, _signed(x["foreign"]), _signed(x["organ"]), _signed(x["individual"]),
+                             escape(x["foreign_ratio"])]))
+        parts.append(TABLE.format("".join(rows)))
+        parts.append(P.format("단위: 주 (순매수 +, 순매도 -)"))
+        parts.append(GAP)
 
     if d.news:
         parts.append(H3.format(f"{n} 관련 시황 참고 뉴스글"))
@@ -80,6 +126,12 @@ def body(d: StockData, ai: dict, images: set[str]) -> str:
         f"<b>업종: {escape(d.industry_name or '-')}</b>",
         f"<b>동일 업종 회사</b>: {escape(', '.join(d.peers) or '-')}",
     ])))
+    if d.peer_table:
+        rows = [_tr(["종목", "현재가", "등락률"], head=True)]
+        rows.append(_tr([f"<b>{n}</b>", f"{d.price:,}", f"{d.change_pct:+.2f}%"]))
+        for pr in d.peer_table:
+            rows.append(_tr([escape(pr["name"]), escape(pr["price"]), f"{escape(str(pr['change_pct']))}%"]))
+        parts.append(TABLE.format("".join(rows)))
     parts.append(GAP)
 
     if "table_1" in images or "table_2" in images:

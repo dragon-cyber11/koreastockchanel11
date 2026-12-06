@@ -62,6 +62,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CLAUDE_MODEL: sonnet
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
           KAKAO_ID: ${{ secrets.KAKAO_ID }}
           KAKAO_PW: ${{ secrets.KAKAO_PW }}
           TISTORY_COOKIE: ${{ secrets.TISTORY_COOKIE }}

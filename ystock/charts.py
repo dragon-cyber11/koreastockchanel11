@@ -34,37 +34,42 @@ def _ma(values: list[int], n: int) -> list[float | None]:
     return out
 
 
+MAS = ((5, "#8e44ad"), (20, "#f39c12"), (60, "#16a085"), (120, "#7f8c8d"))
+
+
 def price_chart(d: StockData, days: int, path: Path) -> Path | None:
-    rows = d.daily
-    if len(rows) < 5:
+    rows_all = d.daily
+    if len(rows_all) < 5:
         return None
-    closes_all = [r[4] for r in rows]
-    ma20_all, ma60_all = _ma(closes_all, 20), _ma(closes_all, 60)
-    rows = rows[-days:]
-    off = len(closes_all) - len(rows)
+    closes_all = [r[4] for r in rows_all]
+    rows = rows_all[-days:]
+    off = len(rows_all) - len(rows)
     x = list(range(len(rows)))
     dates = [datetime.strptime(r[0], "%Y%m%d") for r in rows]
 
     fig, (ax, axv) = plt.subplots(2, 1, figsize=(9.89, 4.9), dpi=100, sharex=True,
                                   gridspec_kw={"height_ratios": [3.2, 1]})
-    if days <= 60:  # 30일: 캔들
-        for i, (_, o, h, l, c, _v) in enumerate(rows):
-            col = UP if c >= o else DOWN
-            ax.vlines(i, l, h, color=col, linewidth=1)
-            ax.bar(i, max(abs(c - o), (h - l) * 0.01 or 1), bottom=min(o, c), color=col, width=0.6)
-    else:  # 200일: 종가선
-        ax.plot(x, [r[4] for r in rows], color="#222", linewidth=1.4, label="종가")
-    for series, col, lab in ((ma20_all, "#f39c12", "20일선"), (ma60_all, "#16a085", "60일선")):
-        seg = series[off:]
+    body_w = 0.6 if days <= 60 else 0.7
+    for i, (_, o, h, l, c, _v) in enumerate(rows):
+        col = UP if c >= o else DOWN
+        ax.vlines(i, l, h, color=col, linewidth=0.8 if days > 60 else 1)
+        ax.bar(i, max(abs(c - o), (h - l) * 0.02, 1), bottom=min(o, c), color=col, width=body_w)
+    for n, col in MAS:
+        seg = _ma(closes_all, n)[off:]
         if any(v is not None for v in seg):
-            ax.plot(x, seg, color=col, linewidth=1, label=lab)
-    ax.legend(loc="upper left", fontsize=8, frameon=False)
+            ax.plot(x, seg, color=col, linewidth=1, label=f"{n}일선")
+    last = rows[-1][4]
+    ax.axhline(last, color="#999", linewidth=0.6, linestyle="--")
+    ax.annotate(f"{last:,}", xy=(len(rows) - 1, last), xytext=(4, 0), textcoords="offset points",
+                fontsize=8, va="center", color="#333")
+    ax.legend(loc="upper left", fontsize=8, frameon=False, ncol=4)
     ax.grid(alpha=0.25)
-    ax.set_title(f"{d.name}({d.code}) 최근 {len(rows)}거래일", fontsize=12, loc="left")
+    ax.set_title(f"{d.name}({d.code}) 일봉 최근 {len(rows)}거래일", fontsize=12, loc="left")
     ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    ax.set_xlim(-1, len(rows) + 2)
 
     vcols = [UP if r[4] >= r[1] else DOWN for r in rows]
-    axv.bar(x, [r[5] for r in rows], color=vcols, width=0.7)
+    axv.bar(x, [r[5] for r in rows], color=vcols, width=body_w)
     axv.grid(alpha=0.25)
     axv.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(
         lambda v, _: f"{v/1e6:.1f}M" if v >= 1e6 else f"{v/1e3:.0f}K"))

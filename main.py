@@ -54,6 +54,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="발행하지 않고 out/ 에 미리보기만")
     ap.add_argument("--code", help="종목코드 지정 (생략 시 핫이슈 종목 자동 선택)")
+    ap.add_argument("--force", action="store_true", help="휴장일 확인을 건너뛰고 발행")
     ap.add_argument("--visibility", default=os.environ.get("POST_VISIBILITY", "public"),
                     choices=["public", "private"])
     args = ap.parse_args()
@@ -67,6 +68,11 @@ def main():
     print(f"[선정] {code} - {reason}", flush=True)
 
     d = naver.fetch(code)
+    last_day = d.daily[-1][0] if d.daily else ""
+    today8 = render.today().replace("-", "")
+    if last_day != today8 and not (args.code or args.dry_run or args.force):
+        print(f"[건너뜀] 오늘({today8}) 거래 데이터가 없습니다 (마지막 거래일 {last_day}). 휴장일로 보고 발행하지 않습니다.")
+        return
     print(f"[데이터] {d.name} {d.price:,}원 {d.change_pct:+.2f}% 시총 {d.market_cap_text} "
           f"{d.market} {d.market_cap_rank}위 업종 {d.industry_name}", flush=True)
 
@@ -82,7 +88,7 @@ def main():
                  "(AI 분석 없는 글은 올리지 않음).")
     print(f"[AI] {analysis['opinion']} / {analysis['score']}점", flush=True)
 
-    title = render.title(d)
+    title = render.title(d, analysis.get("title_keyword", ""))
     html = render.body(d, analysis, set(images))
     (workdir / "post.html").write_text(html)
     (workdir / "preview.html").write_text(render.preview_page(title, html, images))

@@ -31,8 +31,10 @@ SCHEMA = {
         "score": {"type": "integer"},
         "score_reason": {"type": "string"},
         "tags": {"type": "array", "items": {"type": "string"}},
+        "title_keyword": {"type": "string"},
     },
-    "required": ["move_label", "move_reason", "outlook", "opinion", "score", "score_reason", "tags"],
+    "required": ["move_label", "move_reason", "outlook", "opinion", "score", "score_reason", "tags",
+                 "title_keyword"],
     "additionalProperties": False,
 }
 
@@ -41,7 +43,10 @@ SYSTEM = """너는 한국 주식 블로그 '주식투자 비법노트_Y스탁'�
 
 - 데이터에 없는 사실(계약 금액, 정책, 수치 등)은 지어내지 않는다. 뉴스로 이유가 확인되지 않으면
   '뚜렷한 공시나 뉴스는 확인되지 않는다'고 솔직하게 쓰고 수급·차트 측면으로 설명한다.
-- 관련 뉴스 중 이 종목과 직접 관련 없는 시황 기사는 이유로 쓰지 않는다.
+- 이유의 근거 우선순위: 공시 > 종목 관련 뉴스 > 수급(외국인·기관) > 차트. '시장 시황 뉴스'는
+  시장 분위기 설명에만 쓰고 종목 개별 이유로 쓰지 않는다.
+- 장 상태가 OPEN이면 장중 데이터다. '마감했다'고 쓰지 말고 '현재 ~% 오르고 있다'처럼 쓴다.
+- title_keyword: 블로그 제목에 붙일 핵심 키워드 한 구절(15자 이내, 예: '초전도체 테마 상한가').
 - move_reason: 3~5문장. 오늘(최근 거래일) 주가 움직임의 이유.
 - outlook: 4~6문장. 단기(차트·수급)와 중장기(실적) 관점을 나눠 전망. 확정적 표현(무조건, 확실히) 금지.
 - opinion: 주어진 선택지 중 하나. 신규 상장 등으로 판단 근거가 부족하면 '판단 보류'.
@@ -70,9 +75,13 @@ def _summarize(d: StockData) -> str:
         return "\n".join(lines)
 
     news = "\n".join(f"- [{n['datetime']}] {n['title']} ({n['office']}): {n['body']}" for n in d.news) or "(없음)"
+    mnews = "\n".join(f"- [{n['datetime']}] {n['title']}" for n in d.extra.get("market_news", [])) or "(없음)"
+    disc = "\n".join(f"- {x['date']} {x['title']} (제출: {x['filer']})" for x in d.disclosures) or "(없음 또는 미조회)"
+    deal = "\n".join(f"- {x['date']} 외국인 {x['foreign']:+,}주, 기관 {x['organ']:+,}주, 개인 {x['individual']:+,}주 "
+                     f"(외국인 보유율 {x['foreign_ratio']})" for x in d.deal_trend) or "(없음)"
     info = ", ".join(f"{k} {v}" for k, v in d.infos.items())
     return f"""종목: {d.name}({d.code}) / {d.market} / 업종: {d.industry_name or '미상'}
-기준 시각: {d.traded_at}
+기준 시각: {d.traded_at} / 장 상태: {d.market_status}
 현재가 {d.price:,}원, 전일대비 {d.change:+,}원 ({d.change_pct:+.2f}%)
 시가총액 {d.market_cap_text} ({d.market} {d.market_cap_rank or '?'}위), 신규상장: {d.newly_listed}
 주요 지표: {info}
@@ -87,8 +96,17 @@ def _summarize(d: StockData) -> str:
 [분기 실적]
 {table(d.quarter)}
 
-[관련 뉴스]
-{news}"""
+[최근 2주 공시 (DART)]
+{disc}
+
+[투자자별 순매수 (최근 거래일부터)]
+{deal}
+
+[종목 관련 뉴스]
+{news}
+
+[시장 시황 뉴스 (참고용)]
+{mnews}"""
 
 
 def available() -> bool:
@@ -103,6 +121,7 @@ def _clean(out: dict) -> dict:
         if not str(out.get(k, "")).strip():
             raise RuntimeError(f"AI 결과에 {k} 가 비어 있음")
     out["tags"] = [t.strip() for t in out.get("tags", []) if t.strip()][:10]
+    out["title_keyword"] = str(out.get("title_keyword", "")).strip()[:25]
     return out
 
 
@@ -179,4 +198,5 @@ def placeholder(d: StockData) -> dict:
         "score": 0,
         "score_reason": "(미리보기)",
         "tags": [d.name, d.industry_name or "주식", "급등주", "이슈종목"],
+        "title_keyword": "",
     }
