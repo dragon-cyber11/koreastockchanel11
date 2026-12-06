@@ -1,0 +1,104 @@
+"""ystock77 티스토리 자동 포스팅.
+
+사용법:
+  python main.py --dry-run              # 종목 골라서 글만 만들고 out/ 에 미리보기 저장
+  python main.py --dry-run --code 005930
+  python main.py                        # 실제 발행 (공개)
+  python main.py --visibility private   # 비공개로 발행 (첫 시험용)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from ystock import ai, charts, naver, render
+
+ROOT = Path(__file__).parent
+STATE = ROOT / ".state" / "posted.json"
+OUT = ROOT / "out"
+REPOST_DAYS = int(os.environ.get("REPOST_DAYS", "3"))  # 같은 종목은 N일 안에 다시 안 올림
+
+
+def load_state() -> list[dict]:
+    if STATE.exists():
+        return json.loads(STATE.read_text())
+    return []
+
+
+def save_state(items: list[dict]):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(items[-500:], ensure_ascii=False, indent=1))
+    tmp.replace(STATE)
+
+
+def recently_posted(state: list[dict]) -> set[str]:
+    cutoff = (datetime.now(render.KST) - timedelta(days=REPOST_DAYS)).strftime("%Y-%m-%d")
+    return {s["code"] for s in state if s["date"] >= cutoff}
+
+
+def pick(state: list[dict]) -> naver.Candidate:
+    skip = recently_posted(state)
+    for c in naver.hot_candidates():
+        if c.code not in skip:
+            return c
+    raise SystemExit("올릴 만한 새 종목이 없습니다 (모두 최근에 올림).")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true", help="발행하지 않고 out/ 에 미리보기만")
+    ap.add_argument("--code", help="종목코드 지정 (생략 시 핫이슈 종목 자동 선택)")
+    ap.add_argument("--visibility", default=os.environ.get("POST_VISIBILITY", "public"),
+                    choices=["public", "private"])
+    args = ap.parse_args()
+
+    state = load_state()
+    if args.code:
+        code, reason = args.code, "직접 지정"
+    else:
+        c = pick(state)
+        code, reason = c.code, f"{c.source} ({c.change_pct:+.2f}%, 거래대금 {c.trading_value_eok:,.0f}억)"
+    print(f"[선정] {code} - {reason}", flush=True)
+
+    d = naver.fetch(code)
+    print(f"[데이터] {d.name} {d.price:,}원 {d.change_pct:+.2f}% 시총 {d.market_cap_text} "
+          f"{d.market} {d.market_cap_rank}위 업종 {d.industry_name}", flush=True)
+
+    workdir = OUT / f"{render.today()}_{code}"
+    images = charts.build_all(d, workdir)
+
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        analysis = ai.analyze(d)
+    elif args.dry_run:
+        analysis = ai.placeholder(d)
+    else:
+        sys.exit("ANTHROPIC_API_KEY 가 없어 발행하지 않습니다 (AI 분석 없는 글은 올리지 않음).")
+    print(f"[AI] {analysis['opinion']} / {analysis['score']}점", flush=True)
+
+    title = render.title(d)
+    html = render.body(d, analysis, set(images))
+    (workdir / "post.html").write_text(html)
+    (workdir / "preview.html").write_text(render.preview_page(title, html, images))
+    (workdir / "meta.json").write_text(json.dumps(
+        {"title": title, "tags": analysis["tags"], "analysis": analysis}, ensure_ascii=False, indent=1))
+    print(f"[미리보기] {workdir / 'preview.html'}", flush=True)
+
+    if args.dry_run:
+        return
+
+    from ystock import tistory  # Playwright는 실제 발행 때만 필요
+    url = tistory.publish(title, html, images, analysis["tags"], visibility=args.visibility)
+    print(f"[발행] {url}", flush=True)
+    state.append({"code": code, "name": d.name, "date": render.today(), "url": url,
+                  "visibility": args.visibility})
+    save_state(state)
+
+
+if __name__ == "__main__":
+    main()

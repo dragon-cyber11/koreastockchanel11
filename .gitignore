@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+# 미리보기·디버그 결과물 (Actions에서는 아티팩트로 올림)
+out/
+debug/
+.state/*.tmp

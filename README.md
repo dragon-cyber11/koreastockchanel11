@@ -1,0 +1,44 @@
+# ystock77 티스토리 자동 포스팅
+
+[주식투자 비법노트_Y스탁](https://ystock77.tistory.com/)에 "HOT 이슈 종목 분석 및 의견" 글을 자동으로 올립니다.
+
+## 동작
+
+1. 네이버 증권의 상승률 상위(코스피·코스닥)와 검색 상위에서 종목을 고릅니다. ETF·우선주와 최근 3일 안에 올린 종목은 뺍니다.
+2. 그 종목의 시세, 시가총액 순위, 업종·동일업종, 일봉, 연간·분기 실적, 관련 뉴스를 가져옵니다.
+3. 200일 차트, 30일 캔들 차트, 연간·분기 실적 표 이미지를 만듭니다.
+4. Claude API(`claude-opus-5-5`)가 데이터와 뉴스를 근거로 상승·하락 이유, 전망, 투자의견, 점수(0~100), 태그를 씁니다.
+5. 기존 글과 같은 구성의 HTML을 만들고, 카카오 계정으로 티스토리에 로그인해 이미지 업로드와 발행을 합니다.
+6. 발행 기록을 `.state/posted.json`에 저장합니다.
+
+예약 실행: 평일 KST 09:40, 10:40, 11:40, 13:40, 14:40 (하루 5개)
+
+## 설정 (Settings → Secrets and variables → Actions)
+
+| 이름 | 종류 | 설명 |
+|---|---|---|
+| `KAKAO_ID` | Secret | 티스토리에 로그인하는 카카오 계정 (이메일/전화번호) |
+| `KAKAO_PW` | Secret | 카카오 비밀번호 |
+| `ANTHROPIC_API_KEY` | Secret | Claude API 키 (없으면 발행하지 않음) |
+| `TISTORY_COOKIE` | Secret, 선택 | 카카오 로그인이 막힐 때 쓰는 대안. 브라우저에서 로그인한 뒤 복사한 `TSSESSION=...` 쿠키 |
+| `TISTORY_CATEGORY_ID` | Variable, 선택 | 카테고리 "주식투자"를 자동으로 못 찾을 때 직접 지정 |
+
+## 첫 실행 순서
+
+1. Actions → "ystock77 자동 포스팅" → Run workflow에서 `dry_run` 체크 → 실행. 아티팩트의 `preview.html`로 글 모양 확인.
+2. `visibility: private`로 실행해서 비공개 글로 한 번 올려 보고 블로그 관리 화면에서 확인.
+3. 문제 없으면 예약 실행이 공개 글로 올립니다.
+
+카카오가 새 환경 로그인 승인을 요구하면 실행이 최대 5분 기다립니다. 그동안 휴대폰 카카오톡에서 승인하세요.
+실패하면 아티팩트의 `debug/` 폴더에 스크린샷이 남습니다.
+
+## 로컬 실행
+
+```bash
+pip install -r requirements.txt
+python -m playwright install chromium
+python main.py --dry-run               # out/날짜_코드/preview.html
+python main.py --dry-run --code 005930
+```
+
+매매에 관한 책임은 투자자 본인에게 있습니다.

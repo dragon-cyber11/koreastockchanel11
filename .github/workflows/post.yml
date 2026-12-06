@@ -1,0 +1,84 @@
+name: ystock77 자동 포스팅
+
+on:
+  schedule:
+    # 평일 KST 09:40, 10:40, 11:40, 13:40, 14:40 (UTC 기준으로 9시간 빼서 적음)
+    - cron: "40 0-2,4,5 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      visibility:
+        description: "공개 범위"
+        type: choice
+        options: [private, public]
+        default: private
+      code:
+        description: "종목코드 (비우면 핫이슈 종목 자동 선택)"
+        required: false
+      dry_run:
+        description: "발행하지 않고 미리보기만"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ystock77-post
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 한글 폰트 설치
+        run: sudo apt-get install -y -q fonts-nanum
+
+      - name: 패키지 설치
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: 글 생성 및 발행
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          KAKAO_ID: ${{ secrets.KAKAO_ID }}
+          KAKAO_PW: ${{ secrets.KAKAO_PW }}
+          TISTORY_COOKIE: ${{ secrets.TISTORY_COOKIE }}
+          TISTORY_BLOG: ystock77
+          TISTORY_CATEGORY: 주식투자
+          TISTORY_CATEGORY_ID: ${{ vars.TISTORY_CATEGORY_ID }}
+          # 예약 실행은 공개, 수동 실행은 선택한 값
+          POST_VISIBILITY: ${{ github.event.inputs.visibility || 'public' }}
+        run: |
+          ARGS=""
+          if [ -n "${{ github.event.inputs.code }}" ]; then ARGS="$ARGS --code ${{ github.event.inputs.code }}"; fi
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          python main.py $ARGS
+
+      - name: 미리보기·디버그 파일 보관
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: post-${{ github.run_id }}
+          path: |
+            out/
+            debug/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: 발행 기록 저장
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .state/posted.json
+          git diff --cached --quiet || git commit -m "posted: $(date -u +%F) 발행 기록"
+          git push || (git pull --rebase && git push)
