@@ -5,7 +5,8 @@
 (/manage/post/attach.json, /manage/post.json)을 같은 로그인 세션으로 보낸다.
 
 로그인 방법 (둘 중 하나):
-  1) TISTORY_COOKIE  : 브라우저에서 복사한 쿠키 문자열 ("TSSESSION=...; ...")
+  1) TISTORY_COOKIE  : 브라우저 F12에서 복사한 쿠키. "TSSESSION=...; ..." 전체 문자열,
+                       "Cookie: ..." 헤더 줄, 또는 TSSESSION 값만 넣어도 된다.
   2) KAKAO_ID / KAKAO_PW : 카카오 계정. 새 환경 로그인 시 카카오톡 승인 요청이
      올 수 있다. 그때는 DEBUG_DIR 에 스크린샷이 남고 최대 5분 동안 승인을 기다린다.
 """
@@ -39,6 +40,11 @@ def _shot(page: Page, name: str):
 
 
 def _add_cookie_string(ctx: BrowserContext, raw: str):
+    raw = raw.strip().strip('"').strip("'")
+    if raw.lower().startswith("cookie:"):
+        raw = raw.split(":", 1)[1].strip()
+    if "=" not in raw:  # 값만 넣은 경우 TSSESSION 으로 간주
+        raw = f"TSSESSION={raw}"
     cookies = []
     for part in raw.split(";"):
         if "=" not in part:

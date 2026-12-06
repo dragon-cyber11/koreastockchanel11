@@ -17,10 +17,10 @@
 
 | 이름 | 종류 | 설명 |
 |---|---|---|
-| `KAKAO_ID` | Secret | 티스토리에 로그인하는 카카오 계정 (이메일/전화번호) |
-| `KAKAO_PW` | Secret | 카카오 비밀번호 |
+| `TISTORY_COOKIE` | Secret | 브라우저 F12에서 복사한 티스토리 로그인 쿠키 (`TSSESSION=...` 또는 값만). 이것만 있으면 카카오 아이디·비번은 필요 없음 |
+| `KAKAO_ID` | Secret, 선택 | 쿠키 대신 쓸 카카오 계정 (이메일/전화번호) |
+| `KAKAO_PW` | Secret, 선택 | 카카오 비밀번호 |
 | `ANTHROPIC_API_KEY` | Secret | Claude API 키 (없으면 발행하지 않음) |
-| `TISTORY_COOKIE` | Secret, 선택 | 카카오 로그인이 막힐 때 쓰는 대안. 브라우저에서 로그인한 뒤 복사한 `TSSESSION=...` 쿠키 |
 | `TISTORY_CATEGORY_ID` | Variable, 선택 | 카테고리 "주식투자"를 자동으로 못 찾을 때 직접 지정 |
 
 ## 첫 실행 순서
