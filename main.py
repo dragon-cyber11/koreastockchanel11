@@ -73,12 +73,13 @@ def main():
     workdir = OUT / f"{render.today()}_{code}"
     images = charts.build_all(d, workdir)
 
-    if os.environ.get("ANTHROPIC_API_KEY"):
+    if ai.available():
         analysis = ai.analyze(d)
     elif args.dry_run:
         analysis = ai.placeholder(d)
     else:
-        sys.exit("ANTHROPIC_API_KEY 가 없어 발행하지 않습니다 (AI 분석 없는 글은 올리지 않음).")
+        sys.exit("CLAUDE_CODE_OAUTH_TOKEN(또는 ANTHROPIC_API_KEY)이 없어 발행하지 않습니다 "
+                 "(AI 분석 없는 글은 올리지 않음).")
     print(f"[AI] {analysis['opinion']} / {analysis['score']}점", flush=True)
 
     title = render.title(d)

@@ -2,8 +2,11 @@ name: ystock77 자동 포스팅
 
 on:
   schedule:
-    # 평일 KST 09:40, 10:40, 11:40, 13:40, 14:40 (UTC 기준으로 9시간 빼서 적음)
-    - cron: "40 0-2,4,5 * * 1-5"
+    # 평일 하루 15회 (UTC 기준으로 9시간 빼서 적음)
+    # KST 09:10, 09:35, 10:10, 10:35, ... 14:10, 14:35  (12회)
+    - cron: "10,35 0-5 * * 1-5"
+    # KST 15:00, 15:25, 15:50  (3회)
+    - cron: "0,25,50 6 * * 1-5"
   workflow_dispatch:
     inputs:
       visibility:
@@ -45,10 +48,14 @@ jobs:
         run: |
           pip install -r requirements.txt
           python -m playwright install --with-deps chromium
+          npm install -g @anthropic-ai/claude-code
 
       - name: 글 생성 및 발행
         env:
+          # Claude 구독 토큰 (`claude setup-token`). API 키를 대신 넣어도 동작
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_MODEL: sonnet
           KAKAO_ID: ${{ secrets.KAKAO_ID }}
           KAKAO_PW: ${{ secrets.KAKAO_PW }}
           TISTORY_COOKIE: ${{ secrets.TISTORY_COOKIE }}

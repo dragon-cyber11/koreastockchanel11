@@ -1,15 +1,23 @@
-"""Claude API로 상승·하락 이유, 전망, 투자의견, 점수를 만든다."""
+"""Claude로 상승·하락 이유, 전망, 투자의견, 점수를 만든다.
+
+두 가지 방식 중 있는 것을 쓴다.
+  1) CLAUDE_CODE_OAUTH_TOKEN : Claude 구독 계정 토큰 (`claude setup-token`).
+     Claude Code CLI(`claude -p`)를 도구 없이 한 번 호출한다. 구독 사용량에서 차감.
+  2) ANTHROPIC_API_KEY       : Claude API 키 (별도 결제).
+"""
 
 from __future__ import annotations
 
 import json
 import os
-
-import anthropic
+import shutil
+import subprocess
 
 from .naver import StockData
 
-MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-5-5")
+# 구독 방식(CLI)은 별칭, API 방식은 정식 모델 ID
+CLI_MODEL = os.environ.get("CLAUDE_MODEL", "sonnet")
+API_MODEL = os.environ.get("CLAUDE_API_MODEL", "claude-sonnet-5-5")
 
 OPINIONS = ["적극 매수", "매수", "중립", "매도", "적극 매도", "판단 보류"]
 
@@ -83,10 +91,69 @@ def _summarize(d: StockData) -> str:
 {news}"""
 
 
+def available() -> bool:
+    return bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY"))
+
+
+def _clean(out: dict) -> dict:
+    out["score"] = max(0, min(100, int(out["score"])))
+    if out.get("opinion") not in OPINIONS:
+        out["opinion"] = "판단 보류"
+    for k in ("move_reason", "outlook", "score_reason"):
+        if not str(out.get(k, "")).strip():
+            raise RuntimeError(f"AI 결과에 {k} 가 비어 있음")
+    out["tags"] = [t.strip() for t in out.get("tags", []) if t.strip()][:10]
+    return out
+
+
 def analyze(d: StockData) -> dict:
+    if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        return _analyze_cli(d)
+    return _analyze_api(d)
+
+
+def _analyze_cli(d: StockData) -> dict:
+    exe = shutil.which("claude")
+    if not exe:
+        raise RuntimeError("claude CLI가 없습니다 (npm i -g @anthropic-ai/claude-code)")
+    cmd = [
+        exe, "-p", "아래 데이터로 분석 결과를 작성해.",
+        "--model", CLI_MODEL,
+        "--tools", "",
+        "--system-prompt", SYSTEM,
+        "--json-schema", json.dumps(SCHEMA, ensure_ascii=False),
+        "--output-format", "json",
+        "--no-session-persistence",
+        "--strict-mcp-config",
+    ]
+    last = ""
+    for _ in range(2):
+        p = subprocess.run(cmd, input=_summarize(d), capture_output=True, text=True, timeout=300)
+        last = (p.stdout or p.stderr)[-500:]
+        try:
+            res = json.loads(p.stdout)
+        except json.JSONDecodeError:
+            continue
+        if res.get("is_error"):
+            # 구독 사용량 한도 등. 다시 시도해도 같으므로 바로 중단
+            raise RuntimeError(f"Claude Code 오류: {res.get('result') or res.get('subtype')}")
+        out = res.get("structured_output")
+        if out is None and res.get("result"):
+            try:
+                out = json.loads(res["result"])
+            except json.JSONDecodeError:
+                out = None
+        if isinstance(out, dict):
+            return _clean(out)
+    raise RuntimeError(f"Claude Code 응답을 해석하지 못함: {last}")
+
+
+def _analyze_api(d: StockData) -> dict:
+    import anthropic
+
     client = anthropic.Anthropic()
     resp = client.beta.messages.create(
-        model=MODEL,
+        model=API_MODEL,
         max_tokens=16000,
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
@@ -99,16 +166,14 @@ def analyze(d: StockData) -> dict:
     if resp.stop_reason == "max_tokens":
         raise RuntimeError("Claude 응답이 max_tokens에서 잘림")
     text = next(b.text for b in resp.content if b.type == "text")
-    out = json.loads(text)
-    out["score"] = max(0, min(100, int(out["score"])))
-    return out
+    return _clean(json.loads(text))
 
 
 def placeholder(d: StockData) -> dict:
     """API 키 없이 미리보기할 때만 쓰는 자리표시자. 실제 게시에는 쓰지 않는다."""
     return {
         "move_label": "상승 이유" if d.change_pct >= 0 else "하락 이유",
-        "move_reason": "(미리보기: ANTHROPIC_API_KEY가 없어 AI 분석 문장을 만들지 않았습니다.)",
+        "move_reason": "(미리보기: Claude 토큰이 없어 AI 분석 문장을 만들지 않았습니다.)",
         "outlook": "(미리보기: AI 전망 자리)",
         "opinion": "판단 보류",
         "score": 0,
