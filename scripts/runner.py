@@ -113,7 +113,7 @@ def main():
         return
 
     started = time.monotonic()
-    last_post = 0.0
+    last_post: float | None = None  # 아직 안 올렸으면 간격 제한 없음
     fails = 0
     while True:
         t = now()
@@ -129,7 +129,7 @@ def main():
             return
 
         due = due_count(t)
-        gap_ok = time.monotonic() - last_post >= MIN_GAP * 60
+        gap_ok = last_post is None or time.monotonic() - last_post >= MIN_GAP * 60
         if posted < due and gap_ok:
             log(f"발행 차례: 지금까지 {due}개 예정, 올린 것 {posted}개")
             sh("git", "reset", "-q", "--hard", f"origin/{BRANCH}", check=False)
