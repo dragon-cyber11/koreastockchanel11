@@ -72,7 +72,7 @@ def main():
     today8 = render.today().replace("-", "")
     if last_day != today8 and not (args.code or args.dry_run or args.force):
         print(f"[건너뜀] 오늘({today8}) 거래 데이터가 없습니다 (마지막 거래일 {last_day}). 휴장일로 보고 발행하지 않습니다.")
-        return
+        sys.exit(3)  # runner.py 가 휴장일로 알아보고 멈추는 코드
     print(f"[데이터] {d.name} {d.price:,}원 {d.change_pct:+.2f}% 시총 {d.market_cap_text} "
           f"{d.market} {d.market_cap_rank}위 업종 {d.industry_name}", flush=True)
 

@@ -1,49 +1,51 @@
 name: ystock77 자동 포스팅
 
+# 평일 KST 09:10 09:50 10:30 11:10 11:50 12:30 13:10 13:50 14:30 15:10 에 1개씩 (하루 10개)
+#
+# GitHub 예약 실행은 이 계정에서 몇 시간씩 빠지는 일이 잦아서, 예약은 실행기(scripts/runner.py)를
+# '깨우는' 용도로만 쓴다. 한 번 깨어난 실행기는 마감까지 떠 있으면서 시각마다 직접 발행하고,
+# 밀린 회차는 15분 간격으로 따라잡는다. 이미 실행기가 돌고 있으면 새로 깨운 쪽은 바로 끝난다.
+
 on:
   schedule:
-    # 평일 하루 10회, 약 40분 간격 (UTC 기준으로 9시간 빼서 적음)
-    # KST 09:10 09:50 10:30 11:10 11:50 12:30 13:10 13:50 14:30 15:10
-    - cron: "10,50 0 * * 1-5"
-    - cron: "30 1 * * 1-5"
-    - cron: "10,50 2 * * 1-5"
-    - cron: "30 3 * * 1-5"
-    - cron: "10,50 4 * * 1-5"
-    - cron: "30 5 * * 1-5"
-    - cron: "10 6 * * 1-5"
-  # .github/trigger.txt 를 고쳐서 푸시하면 한 번 실행 (비공개, 커밋 메시지에 [public] 이 있으면 공개)
+    # 깨우기: KST 08:05~15:25 사이 20분마다 (UTC 기준, 한국 월~금 = UTC 일 23시 ~ 금 06시)
+    - cron: "5,25,45 23 * * 0-4"
+    - cron: "5,25,45 0-6 * * 1-5"
+  # .github/trigger.txt 를 고쳐서 푸시하면 한 번만 발행 (비공개, 커밋 메시지에 [public] 이 있으면 공개)
   push:
+    branches: [main]
     paths: [".github/trigger.txt"]
   workflow_dispatch:
     inputs:
+      mode:
+        description: "runner = 하루 실행기 시작 / single = 지금 1개만"
+        type: choice
+        options: [single, runner]
+        default: single
       visibility:
-        description: "공개 범위"
+        description: "공개 범위 (single 일 때)"
         type: choice
         options: [private, public]
         default: private
       code:
-        description: "종목코드 (비우면 핫이슈 종목 자동 선택)"
+        description: "종목코드 (single 일 때, 비우면 자동 선택)"
         required: false
       dry_run:
-        description: "발행하지 않고 미리보기만"
+        description: "발행하지 않고 미리보기만 (single 일 때)"
         type: boolean
         default: false
 
-concurrency:
-  group: ystock77-post
-  cancel-in-progress: false
-
 permissions:
   contents: write
+  actions: write   # 실행기 중복 확인 및 6시간 전에 자기 자신 다시 띄우기
 
 jobs:
   post:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
         with:
-          # 이벤트 시점 커밋이 아니라 브랜치 최신을 받아야 직전 실행의 발행 기록이 보인다
           ref: ${{ github.ref_name }}
 
       - uses: actions/setup-python@v5
@@ -59,10 +61,12 @@ jobs:
           pip install -r requirements.txt
           python -m playwright install --with-deps chromium
           npm install -g @anthropic-ai/claude-code
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: 글 생성 및 발행
         env:
-          # Claude 구독 토큰 (`claude setup-token`). API 키를 대신 넣어도 동작
+          GH_TOKEN: ${{ github.token }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CLAUDE_MODEL: sonnet
@@ -73,38 +77,39 @@ jobs:
           TISTORY_BLOG: ystock77
           TISTORY_CATEGORY: 주식투자
           TISTORY_CATEGORY_ID: ${{ vars.TISTORY_CATEGORY_ID }}
-          # 예약 실행은 공개, 수동 실행은 선택한 값, trigger.txt 푸시는 비공개
-          POST_VISIBILITY: ${{ github.event_name == 'push' && (contains(github.event.head_commit.message, '[public]') && 'public' || 'private') || github.event.inputs.visibility || 'public' }}
+          EVENT: ${{ github.event_name }}
+          MODE: ${{ github.event.inputs.mode }}
+          IN_VIS: ${{ github.event.inputs.visibility }}
+          IN_CODE: ${{ github.event.inputs.code }}
+          IN_DRY: ${{ github.event.inputs.dry_run }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
-          ARGS=""
-          if [ -n "${{ github.event.inputs.code }}" ]; then ARGS="$ARGS --code ${{ github.event.inputs.code }}"; fi
-          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
-          # trigger.txt 푸시 실행: 파일 안의 dry-run / force / code=XXXXXX 를 옵션으로 사용
-          if [ "${{ github.event_name }}" = "push" ]; then
-            grep -qw "dry-run" .github/trigger.txt && ARGS="$ARGS --dry-run"
-            grep -qw "force" .github/trigger.txt && ARGS="$ARGS --force"
-            C=$(grep -oE "code=[0-9A-Z]{6}" .github/trigger.txt | cut -d= -f2 || true)
-            [ -n "$C" ] && ARGS="$ARGS --code $C"
+          if [ "$EVENT" = "push" ] && grep -qw "runner" .github/trigger.txt; then MODE=runner; fi
+          if [ "$EVENT" = "schedule" ] || [ "$MODE" = "runner" ]; then
+            export POST_VISIBILITY=public
+            python scripts/runner.py
+            exit 0
           fi
-          echo "옵션: $ARGS"
+
+          ARGS=""
+          if [ "$EVENT" = "push" ]; then
+            case "$COMMIT_MSG" in *"[public]"*) export POST_VISIBILITY=public ;; *) export POST_VISIBILITY=private ;; esac
+            if grep -qw "dry-run" .github/trigger.txt; then ARGS="$ARGS --dry-run"; fi
+            if grep -qw "force" .github/trigger.txt; then ARGS="$ARGS --force"; fi
+            C=$(grep -oE "code=[0-9A-Z]{6}" .github/trigger.txt | cut -d= -f2 || true)
+            if [ -n "$C" ]; then ARGS="$ARGS --code $C"; fi
+          else
+            export POST_VISIBILITY="${IN_VIS:-private}"
+            if [ -n "$IN_CODE" ]; then ARGS="$ARGS --code $IN_CODE"; fi
+            if [ "$IN_DRY" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          fi
+          echo "옵션: $ARGS / 공개범위: $POST_VISIBILITY"
+          set +e
           python main.py $ARGS
-
-      - name: 미리보기·디버그 파일 보관
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: post-${{ github.run_id }}
-          path: |
-            out/
-            debug/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: 발행 기록 저장
-        if: success()
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rc=$?
+          set -e
+          if [ $rc -eq 3 ]; then echo "휴장일이라 건너뜀"; exit 0; fi
+          if [ $rc -ne 0 ]; then exit $rc; fi
           cp .state/posted.json /tmp/mine.json
           for i in 1 2 3 4 5; do
             git fetch -q origin "${GITHUB_REF_NAME}"
@@ -117,3 +122,14 @@ jobs:
             sleep $((i * 3))
           done
           exit 1
+
+      - name: 미리보기·디버그 파일 보관
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: post-${{ github.run_id }}
+          path: |
+            out/
+            debug/
+          if-no-files-found: ignore
+          retention-days: 7
