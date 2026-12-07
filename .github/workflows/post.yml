@@ -11,7 +11,7 @@ on:
     - cron: "10,50 4 * * 1-5"
     - cron: "30 5 * * 1-5"
     - cron: "10 6 * * 1-5"
-  # .github/trigger.txt 를 고쳐서 푸시하면 한 번 실행 (항상 비공개로 발행)
+  # .github/trigger.txt 를 고쳐서 푸시하면 한 번 실행 (비공개, 커밋 메시지에 [public] 이 있으면 공개)
   push:
     paths: [".github/trigger.txt"]
   workflow_dispatch:
@@ -74,7 +74,7 @@ jobs:
           TISTORY_CATEGORY: 주식투자
           TISTORY_CATEGORY_ID: ${{ vars.TISTORY_CATEGORY_ID }}
           # 예약 실행은 공개, 수동 실행은 선택한 값, trigger.txt 푸시는 비공개
-          POST_VISIBILITY: ${{ github.event_name == 'push' && 'private' || github.event.inputs.visibility || 'public' }}
+          POST_VISIBILITY: ${{ github.event_name == 'push' && (contains(github.event.head_commit.message, '[public]') && 'public' || 'private') || github.event.inputs.visibility || 'public' }}
         run: |
           ARGS=""
           if [ -n "${{ github.event.inputs.code }}" ]; then ARGS="$ARGS --code ${{ github.event.inputs.code }}"; fi
