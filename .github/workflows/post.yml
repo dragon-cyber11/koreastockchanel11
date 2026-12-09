@@ -88,6 +88,10 @@ jobs:
           HANDOFF_FROM: ${{ github.event.inputs.handoff }}
         run: |
           if [ "$EVENT" = "push" ] && grep -qw "runner" .github/trigger.txt; then MODE=runner; fi
+          # trigger.txt 에 catchup 이 있으면 오늘 몫(10개)을 시간 상관없이 3분 간격으로 바로 채움
+          if [ "$EVENT" = "push" ] && grep -qw "catchup" .github/trigger.txt; then
+            export CATCHUP_DATE=$(TZ=Asia/Seoul date +%F)
+          fi
           if [ "$EVENT" = "push" ] && grep -qw "check-login" .github/trigger.txt; then
             python main.py --check-login
             exit $?

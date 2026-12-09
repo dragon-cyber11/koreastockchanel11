@@ -43,6 +43,8 @@ BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 RUN_ID = os.environ.get("GITHUB_RUN_ID", "")
 HANDOFF_FROM = os.environ.get("HANDOFF_FROM", "")  # 나를 띄운 이전 실행기 (기다리지 않음)
+CATCHUP_DATE = os.environ.get("CATCHUP_DATE", "")  # 이 날짜(KST)는 시간 상관없이 하루 몫을 바로 채움
+CATCHUP_GAP = 3                                      # 그때 글 사이 간격(분)
 
 
 def now() -> datetime:
@@ -159,17 +161,21 @@ def main():
         keeper.tick()
         t = now()
         today = t.strftime("%Y-%m-%d")
-        if t.weekday() >= 5 or skip_day == today or t.strftime("%H:%M") > END or due_count(t) == 0:
+        catchup = CATCHUP_DATE == today
+        due = len(SLOTS) if catchup else due_count(t)
+        gap = CATCHUP_GAP if catchup else MIN_GAP
+        if t.weekday() >= 5 or skip_day == today or due == 0 or \
+                (t.strftime("%H:%M") > END and not catchup):
             time.sleep(60)
             continue
 
         posted = len(today_posts())
-        gap_ok = last_post is None or time.monotonic() - last_post >= MIN_GAP * 60
-        if posted >= due_count(t) or not gap_ok:
-            time.sleep(60)
+        gap_ok = last_post is None or time.monotonic() - last_post >= gap * 60
+        if posted >= due or not gap_ok:
+            time.sleep(30 if catchup else 60)
             continue
 
-        log(f"발행 차례: 지금까지 {due_count(t)}개 예정, 올린 것 {posted}개")
+        log(f"발행 차례: 지금까지 {due}개 예정, 올린 것 {posted}개" + (" (따라잡기)" if catchup else ""))
         sh("git", "reset", "-q", "--hard", f"origin/{BRANCH}", check=False)
         # 로그인부터 확인: 쿠키가 죽었으면 AI 분석(구독 사용량)을 쓰기 전에 멈춘다
         rc = subprocess.run([sys.executable, "main.py", "--check-login"], cwd=ROOT).returncode
