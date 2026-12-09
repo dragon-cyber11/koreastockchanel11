@@ -24,6 +24,9 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from ystock import session  # noqa: E402
+
 KST = timezone(timedelta(hours=9))
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / ".state" / "posted.json"
@@ -34,6 +37,7 @@ MIN_GAP = 10            # 따라잡을 때 글 사이 최소 간격(분)
 MAX_RUN = 5 * 60 + 30   # 이만큼 돌면 다음 실행기를 띄우고 종료(분)
 LOGIN_RETRY = 30        # 로그인 실패 시 이만큼 기다렸다가 새 실행기로 재시도(분)
 MAX_FAILS = 3           # 하루에 이만큼 연속 실패하면 그날은 쉼
+KEEPALIVE = 15          # 이 간격(분)마다 티스토리 세션을 살려 둠 (약 1시간 미사용 시 로그아웃 대비)
 
 BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
@@ -105,6 +109,30 @@ def save_state():
     raise RuntimeError("발행 기록 푸시 실패")
 
 
+class Keeper:
+    """티스토리 세션을 주기적으로 살려 두고, 지금 쓸 쿠키를 TISTORY_COOKIE 로 넘긴다."""
+
+    def __init__(self):
+        self.cookie = os.environ.get("TISTORY_COOKIE", "").strip()
+        self.alive, self.cookie = session.keepalive(self.cookie) if self.cookie else (False, "")
+        os.environ["TISTORY_COOKIE"] = self.cookie
+        self.last = time.monotonic()
+        log(f"로그인 세션: {'정상' if self.alive else '로그인 안 됨 - TISTORY_COOKIE 갱신 필요'}")
+
+    def tick(self, force: bool = False):
+        if not force and time.monotonic() - self.last < KEEPALIVE * 60:
+            return
+        self.last = time.monotonic()
+        ok, updated = session.keepalive(self.cookie)
+        if ok != self.alive:
+            log(f"로그인 세션: {'정상' if ok else '풀림 - TISTORY_COOKIE 갱신 필요'}")
+        self.alive = ok
+        if ok and updated != self.cookie:
+            log("티스토리가 쿠키를 갱신함 (이 실행기 안에서 새 값 사용)")
+            self.cookie = updated
+            os.environ["TISTORY_COOKIE"] = updated
+
+
 def handoff(reason: str):
     log(f"{reason} → 다음 실행기를 띄우고 종료")
     if REPO:
@@ -117,6 +145,7 @@ def main():
         log("이미 다른 실행기가 돌고 있어 종료")
         return
     log("실행기 시작")
+    keeper = Keeper()
 
     started = time.monotonic()
     last_post: float | None = None
@@ -127,6 +156,7 @@ def main():
             handoff("최대 실행 시간 도달")
             return
 
+        keeper.tick()
         t = now()
         today = t.strftime("%Y-%m-%d")
         if t.weekday() >= 5 or skip_day == today or t.strftime("%H:%M") > END or due_count(t) == 0:
@@ -145,6 +175,7 @@ def main():
         rc = subprocess.run([sys.executable, "main.py", "--check-login"], cwd=ROOT).returncode
         if rc == 0:
             rc = subprocess.run([sys.executable, "main.py"], cwd=ROOT).returncode
+        keeper.tick(force=True)
         if rc == 0:
             save_state()
             last_post = time.monotonic()
