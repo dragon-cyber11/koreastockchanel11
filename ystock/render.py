@@ -62,11 +62,26 @@ def _short(s: str, n: int = 30) -> str:
     return s if len(s) <= n else s[:n] + "..."
 
 
-def body(d: StockData, ai: dict, images: set[str]) -> str:
+def _li(items: list[str]) -> str:
+    return "<ul>" + "".join(f"<li>{escape(x)}</li>" for x in items) + "</ul>"
+
+
+def _fmt(v, f="{:,.0f}", suffix=""):
+    return (f.format(v) + suffix) if v is not None else "-"
+
+
+def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = None) -> str:
+    ind = d.extra.get("indicators") or {}
     n = escape(d.name)
     rank = f"({d.market} {d.market_cap_rank}위)" if d.market_cap_rank else f"({d.market})"
     sign = "+" if d.change >= 0 else ""
     parts: list[str] = []
+
+    if "thumb" in images:
+        parts.append(_img("thumb"))
+    if ai.get("summary"):
+        parts.append(QUOTE.format("<b>핵심 요약</b><br />" + "<br />".join(f"✔ {escape(x)}" for x in ai["summary"])))
+        parts.append(GAP)
 
     parts.append(H3.format(f"{n} 개요"))
     parts.append(QUOTE.format("<br />".join([
@@ -113,12 +128,38 @@ def body(d: StockData, ai: dict, images: set[str]) -> str:
             parts.append(BTN.format(escape(item["url"], quote=True), escape(_short(item["title"]))))
             parts.append(GAP)
 
+    if ind:
+        ma = ind["ma"]
+        parts.append(H3.format(f"{n} 기술적 분석"))
+        rows = [_tr(["항목", "값", "참고"], head=True),
+                _tr(["이동평균 배열", escape(ind["align"]),
+                     f"5일 {_fmt(ma[5])} / 20일 {_fmt(ma[20])} / 60일 {_fmt(ma[60])} / 120일 {_fmt(ma[120])}"]),
+                _tr(["RSI(14)", _fmt(ind["rsi"], "{:.1f}"), "70 이상 과열, 30 이하 침체"]),
+                _tr(["52주 위치", _fmt(ind["pos52"], "{:.0f}", "%"),
+                     f"최고 {_fmt(ind['hi52'])} / 최저 {_fmt(ind['lo52'])} (고점 대비 {_fmt(ind['from_hi'], '{:+.1f}', '%')})"]),
+                _tr(["거래량", _fmt(ind["vol_ratio"], "{:.1f}", "배"), "최근 20일 평균 대비"]),
+                _tr(["단기 지지 / 저항", f"{_fmt(ind['support'])} / {_fmt(ind['resist'])}", "최근 20거래일 저점 / 고점"]),
+                _tr(["기간 수익률", f"5일 {_fmt(ind['ret5'], '{:+.1f}', '%')}",
+                     f"20일 {_fmt(ind['ret20'], '{:+.1f}', '%')} / 60일 {_fmt(ind['ret60'], '{:+.1f}', '%')}"])]
+        parts.append(TABLE.format("".join(rows)))
+        parts.append(GAP)
+
     parts.append(H3.format(f"{n} 인공지능 기반 분석"))
     parts.append(QUOTE.format("<br />".join([
         f"<b>투자의견: {escape(ai['opinion'])}</b>",
         f"<b>인공지능 기반 점수: {ai['score']}점/100점</b>",
     ])))
+    if ind.get("scores"):
+        rows = [_tr(["추세", "수급", "실적", "밸류에이션", "총점"], head=True),
+                _tr([f"{v}/25" for v in ind["scores"].values()] + [f"<b>{ind['total']}/100</b>"])]
+        parts.append(TABLE.format("".join(rows)))
     parts.append(P.format(escape(ai["score_reason"])))
+    if ai.get("points"):
+        parts.append(P.format("<b>투자 포인트</b>"))
+        parts.append(_li(ai["points"]))
+    if ai.get("risks"):
+        parts.append(P.format("<b>리스크 요인</b>"))
+        parts.append(_li(ai["risks"]))
     parts.append(GAP)
 
     parts.append(H3.format(f"{n} 유사 업종"))
@@ -145,6 +186,20 @@ def body(d: StockData, ai: dict, images: set[str]) -> str:
             parts.append(QUOTE.format("<b>분기별 실적</b>"))
             parts.append(_img("table_2"))
             parts.append(GAP)
+
+    if ai.get("faq"):
+        parts.append(H3.format(f"{n} 자주 묻는 질문"))
+        for f in ai["faq"]:
+            parts.append(P.format(f"<b>Q. {escape(f['q'])}</b>"))
+            parts.append(P.format(f"A. {escape(f['a'])}"))
+        parts.append(GAP)
+
+    if prior:
+        parts.append(H3.format(f"{n} 이전 분석 글"))
+        parts.append("<ul>" + "".join(
+            f'<li><a href="{escape(p_["url"], quote=True)}">{escape(p_["date"])} {n} 분석</a></li>'
+            for p_ in prior[-3:][::-1]) + "</ul>")
+        parts.append(GAP)
 
     parts.append(P.format(f"<br />오늘의 핫이슈 주식 <b>{n}</b>에 대한 설명이었습니다."))
     parts.append(GAP)

@@ -81,6 +81,8 @@ def main():
           f"{d.market} {d.market_cap_rank}위 업종 {d.industry_name}", flush=True)
 
     workdir = OUT / f"{render.today()}_{code}"
+    from ystock import indicators
+    d.extra["indicators"] = indicators.compute(d)
     images = charts.build_all(d, workdir)
 
     if ai.available():
@@ -92,8 +94,17 @@ def main():
                  "(AI 분석 없는 글은 올리지 않음).")
     print(f"[AI] {analysis['opinion']} / {analysis['score']}점", flush=True)
 
+    analysis["score"] = d.extra["indicators"]["total"]  # 점수는 코드 계산값으로 통일
+    if analysis.get("move_reason", "").startswith("(미리보기"):
+        thumb_score = None
+    else:
+        thumb_score = analysis["score"]
+    images["thumb"] = charts.thumbnail(d, analysis.get("title_keyword", ""), thumb_score,
+                                       render.today(), workdir / "thumb.png")
+    prior = [s_ for s_ in state if s_.get("code") == code and s_.get("visibility") == "public"
+             and s_.get("url", "").rstrip("/").split("/")[-1].isdigit()]
     title = render.title(d, analysis.get("title_keyword", ""))
-    html = render.body(d, analysis, set(images))
+    html = render.body(d, analysis, set(images), prior)
     (workdir / "post.html").write_text(html)
     (workdir / "preview.html").write_text(render.preview_page(title, html, images))
     (workdir / "meta.json").write_text(json.dumps(

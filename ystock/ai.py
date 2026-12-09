@@ -32,9 +32,16 @@ SCHEMA = {
         "score_reason": {"type": "string"},
         "tags": {"type": "array", "items": {"type": "string"}},
         "title_keyword": {"type": "string"},
+        "summary": {"type": "array", "items": {"type": "string"}},
+        "points": {"type": "array", "items": {"type": "string"}},
+        "risks": {"type": "array", "items": {"type": "string"}},
+        "faq": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"q": {"type": "string"}, "a": {"type": "string"}},
+            "required": ["q", "a"], "additionalProperties": False}},
     },
     "required": ["move_label", "move_reason", "outlook", "opinion", "score", "score_reason", "tags",
-                 "title_keyword"],
+                 "title_keyword", "summary", "points", "risks", "faq"],
     "additionalProperties": False,
 }
 
@@ -49,14 +56,22 @@ SYSTEM = """너는 한국 주식 블로그 '주식투자 비법노트_Y스탁'�
 - title_keyword: 블로그 제목에 붙일 핵심 키워드 한 구절(15자 이내, 예: '초전도체 테마 상한가').
 - move_reason: 3~5문장. 오늘(최근 거래일) 주가 움직임의 이유.
 - outlook: 4~6문장. 단기(차트·수급)와 중장기(실적) 관점을 나눠 전망. 확정적 표현(무조건, 확실히) 금지.
-- opinion: 주어진 선택지 중 하나. 신규 상장 등으로 판단 근거가 부족하면 '판단 보류'.
-- score: 0~100 정수. 실적 추세, 밸류에이션, 차트 추세, 재료의 지속성을 종합한 매력도.
-- score_reason: 점수 근거 한두 문장.
+- opinion: 주어진 선택지 중 하나. '코드 계산 점수' 총점과 어긋나지 않게 고른다
+  (대략 70 이상 매수 쪽, 40~69 중립, 40 미만 매도 쪽. 재료·과열 정도로 한 단계 조정 가능).
+  신규 상장 등으로 판단 근거가 부족하면 '판단 보류'.
+- score: '코드 계산 점수'의 총점을 그대로 쓴다.
+- score_reason: 항목별 점수(추세·수급·실적·밸류에이션) 중 높고 낮은 항목을 짚어 두세 문장.
+- summary: 글 맨 위 '핵심 요약' 3줄. 각 줄 40자 안팎, 숫자 포함.
+- points: 투자 포인트 2~3개, risks: 리스크 2~3개. 각 한 문장, 데이터 근거 포함.
+- faq: 검색하는 사람이 궁금해할 질문 3개와 답(2~3문장). 예: 'OO 주가 왜 올랐나요?',
+  'OO 앞으로 전망은?', 'OO 관련주는?'. 답은 본문 내용과 일치해야 하고 매수 권유처럼 쓰지 않는다.
 - tags: 블로그 태그 5~8개 (종목명, 업종, 핵심 재료 키워드).
 - 문장은 '~습니다'체로, 블로그 독자가 읽기 쉽게 쓴다."""
 
 
 def _summarize(d: StockData) -> str:
+    from .indicators import compute, describe
+    ind_text = describe(d.extra.get("indicators") or compute(d))
     rows = d.daily
     closes = [r[4] for r in rows]
     def pct(n):
@@ -96,6 +111,9 @@ def _summarize(d: StockData) -> str:
 [분기 실적]
 {table(d.quarter)}
 
+[기술적 지표·코드 계산 점수]
+{ind_text}
+
 [최근 2주 공시 (DART)]
 {disc}
 
@@ -122,6 +140,9 @@ def _clean(out: dict) -> dict:
             raise RuntimeError(f"AI 결과에 {k} 가 비어 있음")
     out["tags"] = [t.strip() for t in out.get("tags", []) if t.strip()][:10]
     out["title_keyword"] = str(out.get("title_keyword", "")).strip()[:25]
+    for k in ("summary", "points", "risks"):
+        out[k] = [str(x).strip() for x in out.get(k, []) if str(x).strip()][:4]
+    out["faq"] = [f for f in out.get("faq", []) if f.get("q") and f.get("a")][:4]
     return out
 
 
@@ -199,4 +220,6 @@ def placeholder(d: StockData) -> dict:
         "score_reason": "(미리보기)",
         "tags": [d.name, d.industry_name or "주식", "급등주", "이슈종목"],
         "title_keyword": "",
+        "summary": ["(미리보기) 핵심 요약 자리"], "points": ["(미리보기)"], "risks": ["(미리보기)"],
+        "faq": [{"q": "(미리보기) 질문", "a": "(미리보기) 답"}],
     }

@@ -10,6 +10,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib import font_manager  # noqa: E402
+import matplotlib.patches  # noqa: E402,F401
 
 from .naver import StockData  # noqa: E402
 
@@ -126,3 +127,35 @@ def build_all(d: StockData, outdir: Path) -> dict[str, Path]:
         "table_2": finance_table(d, "quarter", outdir / "table_2.png"),
     }
     return {k: v for k, v in made.items() if v}
+
+
+def thumbnail(d: StockData, keyword: str, score: int | None, date: str, path: Path) -> Path:
+    """글 대표 이미지(목록 썸네일). 종목명·등락률·핵심 키워드·AI 점수."""
+    up = d.change_pct >= 0
+    accent = UP if up else DOWN
+    fig = plt.figure(figsize=(9, 6), dpi=100)
+    fig.patch.set_facecolor("#111827")
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.axis("off")
+    ax.add_patch(matplotlib.patches.Rectangle((0, 0.93), 1, 0.07, color=accent))
+    ax.text(0.05, 0.965, "HOT 이슈 종목 분석", color="white", fontsize=17, weight="bold", va="center")
+    ax.text(0.95, 0.965, date, color="white", fontsize=14, va="center", ha="right")
+    name_size = 44 if len(d.name) <= 8 else 34 if len(d.name) <= 12 else 26
+    ax.text(0.05, 0.75, d.name, color="white", fontsize=name_size, weight="bold", va="center")
+    ax.text(0.05, 0.62, f"{d.code} · {d.market} · {d.industry_name or ''}", color="#9ca3af", fontsize=15, va="center")
+    arrow = "▲" if up else "▼"
+    ax.text(0.05, 0.44, f"{arrow} {d.change_pct:+.2f}%", color=accent, fontsize=48, weight="bold", va="center")
+    ax.text(0.05, 0.31, f"{d.price:,}원", color="white", fontsize=24, va="center")
+    if keyword:
+        ax.text(0.05, 0.16, f"# {keyword}", color="#fbbf24", fontsize=22, weight="bold", va="center")
+    if score is not None:
+        ax.add_patch(matplotlib.patches.Circle((0.82, 0.38), 0.13, color="#1f2937", ec=accent, lw=4,
+                                               transform=ax.transData))
+        ax.text(0.82, 0.41, f"{score}", color="white", fontsize=40, weight="bold", ha="center", va="center")
+        ax.text(0.82, 0.31, "AI 점수 / 100", color="#9ca3af", fontsize=12, ha="center", va="center")
+    ax.text(0.95, 0.05, "주식투자 비법노트_Y스탁", color="#6b7280", fontsize=12, ha="right", va="center")
+    fig.savefig(path, facecolor=fig.get_facecolor())
+    plt.close(fig)
+    return path
