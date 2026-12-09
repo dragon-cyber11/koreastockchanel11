@@ -30,6 +30,10 @@ class TistoryError(RuntimeError):
     pass
 
 
+class LoginError(TistoryError):
+    """로그인 실패 (쿠키 만료·로그아웃 등). 시크릿을 새로 넣기 전까지 재시도해도 소용없다."""
+
+
 def _shot(page: Page, name: str):
     DEBUG_DIR.mkdir(parents=True, exist_ok=True)
     try:
@@ -90,16 +94,16 @@ def _kakao_login(page: Page, kakao_id: str, kakao_pw: str):
         body = page.locator("body").inner_text(timeout=5000)
         if "비밀번호" in body and ("잘못" in body or "일치하지" in body):
             _shot(page, "kakao_wrong_password")
-            raise TistoryError("카카오 아이디 또는 비밀번호가 틀렸습니다.")
+            raise LoginError("카카오 아이디 또는 비밀번호가 틀렸습니다.")
         if any(w in body for w in ("인증", "카카오톡으로", "새로운 환경", "확인 요청")) and not notified:
             _shot(page, "kakao_2fa")
             print("[로그인] 카카오톡 승인/추가 인증 대기 중... 휴대폰 카카오톡에서 승인해 주세요 (최대 5분)", flush=True)
             notified = True
         if "captcha" in url.lower() or "보안문자" in body:
             _shot(page, "kakao_captcha")
-            raise TistoryError("카카오 로그인에 보안문자(캡차)가 떴습니다. TISTORY_COOKIE 방식으로 바꿔 주세요.")
+            raise LoginError("카카오 로그인에 보안문자(캡차)가 떴습니다. TISTORY_COOKIE 방식으로 바꿔 주세요.")
     _shot(page, "kakao_timeout")
-    raise TistoryError("카카오 로그인이 5분 안에 끝나지 않았습니다 (추가 인증 미승인 등).")
+    raise LoginError("카카오 로그인이 5분 안에 끝나지 않았습니다 (추가 인증 미승인 등).")
 
 
 def _category_id(page: Page, name: str) -> int:
@@ -152,12 +156,15 @@ def publish(title: str, html: str, images: dict[str, Path], tags: list[str],
             if not cookie or not _logged_in(page):
                 kid, kpw = os.environ.get("KAKAO_ID", ""), os.environ.get("KAKAO_PW", "")
                 if not (kid and kpw):
-                    raise TistoryError("로그인 정보가 없습니다 (KAKAO_ID/KAKAO_PW 또는 TISTORY_COOKIE).")
+                    _shot(page, "cookie_invalid")
+                    raise LoginError("TISTORY_COOKIE 로 로그인되지 않습니다 (만료 또는 로그아웃됨). "
+                                     "브라우저에서 새 쿠키를 복사해 시크릿을 갱신하세요." if cookie else
+                                     "로그인 정보가 없습니다 (TISTORY_COOKIE 또는 KAKAO_ID/KAKAO_PW).")
                 _kakao_login(page, kid, kpw)
             if not _logged_in(page):
                 page.goto(f"{BASE}/manage")
                 _shot(page, "not_logged_in")
-                raise TistoryError(f"로그인 후에도 {BASE}/manage 에 들어가지 못했습니다. 블로그 주소/권한 확인 필요.")
+                raise LoginError(f"로그인 후에도 {BASE}/manage 에 들어가지 못했습니다. 블로그 주소/권한 확인 필요.")
             print("[로그인] 성공", flush=True)
 
             # 글쓰기 화면을 한 번 열어 둔다 (내부 요청에 필요한 세션 쿠키 확보)
@@ -206,5 +213,22 @@ def publish(title: str, html: str, images: dict[str, Path], tags: list[str],
         except Exception:
             _shot(page, "error")
             raise
+        finally:
+            browser.close()
+
+
+def check_login() -> bool:
+    """쿠키(또는 카카오 계정)로 로그인되는지만 확인한다."""
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        ctx = browser.new_context(locale="ko-KR")
+        page = ctx.new_page()
+        try:
+            cookie = os.environ.get("TISTORY_COOKIE", "").strip()
+            if cookie:
+                _add_cookie_string(ctx, cookie)
+            ok = bool(cookie) and _logged_in(page)
+            print(f"[로그인 확인] {'정상' if ok else '실패 - 쿠키 만료 또는 로그아웃됨'}", flush=True)
+            return ok
         finally:
             browser.close()

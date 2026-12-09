@@ -2,15 +2,14 @@ name: ystock77 자동 포스팅
 
 # 평일 KST 09:10 09:50 10:30 11:10 11:50 12:30 13:10 13:50 14:30 15:10 에 1개씩 (하루 10개)
 #
-# GitHub 예약 실행은 이 계정에서 몇 시간씩 빠지는 일이 잦아서, 예약은 실행기(scripts/runner.py)를
-# '깨우는' 용도로만 쓴다. 한 번 깨어난 실행기는 마감까지 떠 있으면서 시각마다 직접 발행하고,
-# 밀린 회차는 10분 간격으로 따라잡는다. 이미 실행기가 돌고 있으면 새로 깨운 쪽은 바로 끝난다.
+# GitHub 예약 실행은 이 계정에서 몇 시간씩 늦거나 빠진다. 그래서 실행기(scripts/runner.py)가
+# 계속 떠 있으면서 시각마다 직접 발행하고, 6시간 제한 전에 다음 실행기를 스스로 띄운다.
+# 예약 실행은 그 사슬이 끊겼을 때 다시 잇는 비상용이다 (이미 돌고 있으면 바로 끝남).
 
 on:
   schedule:
-    # 깨우기: KST 08:05~15:25 사이 20분마다 (UTC 기준, 한국 월~금 = UTC 일 23시 ~ 금 06시)
-    - cron: "5,25,45 23 * * 0-4"
-    - cron: "5,25,45 0-6 * * 1-5"
+    # 비상용 깨우기: 1시간마다
+    - cron: "17 * * * *"
   # .github/trigger.txt 를 고쳐서 푸시하면 한 번만 발행 (비공개, 커밋 메시지에 [public] 이 있으면 공개)
   push:
     branches: [main]
@@ -34,6 +33,9 @@ on:
         description: "발행하지 않고 미리보기만 (single 일 때)"
         type: boolean
         default: false
+      handoff:
+        description: "(내부용) 이 실행기를 띄운 이전 실행 번호"
+        required: false
 
 permissions:
   contents: write
@@ -83,8 +85,13 @@ jobs:
           IN_CODE: ${{ github.event.inputs.code }}
           IN_DRY: ${{ github.event.inputs.dry_run }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
+          HANDOFF_FROM: ${{ github.event.inputs.handoff }}
         run: |
           if [ "$EVENT" = "push" ] && grep -qw "runner" .github/trigger.txt; then MODE=runner; fi
+          if [ "$EVENT" = "push" ] && grep -qw "check-login" .github/trigger.txt; then
+            python main.py --check-login
+            exit $?
+          fi
           if [ "$EVENT" = "schedule" ] || [ "$MODE" = "runner" ]; then
             export POST_VISIBILITY=public
             python scripts/runner.py

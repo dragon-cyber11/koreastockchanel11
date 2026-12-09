@@ -57,7 +57,11 @@ def main():
     ap.add_argument("--force", action="store_true", help="휴장일 확인을 건너뛰고 발행")
     ap.add_argument("--visibility", default=os.environ.get("POST_VISIBILITY", "public"),
                     choices=["public", "private"])
+    ap.add_argument("--check-login", action="store_true", help="티스토리 로그인만 확인")
     args = ap.parse_args()
+    if args.check_login:
+        from ystock import tistory
+        sys.exit(0 if tistory.check_login() else 4)
 
     state = load_state()
     if args.code:
@@ -100,7 +104,11 @@ def main():
         return
 
     from ystock import tistory  # Playwright는 실제 발행 때만 필요
-    url = tistory.publish(title, html, images, analysis["tags"], visibility=args.visibility)
+    try:
+        url = tistory.publish(title, html, images, analysis["tags"], visibility=args.visibility)
+    except tistory.LoginError as e:
+        print(f"[로그인 실패] {e}", flush=True)
+        sys.exit(4)  # runner.py 가 로그인 문제로 알아보는 코드
     print(f"[발행] {url}", flush=True)
     state.append({"code": code, "name": d.name, "date": render.today(), "url": url,
                   "visibility": args.visibility})

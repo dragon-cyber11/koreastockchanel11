@@ -1,13 +1,17 @@
-"""하루 종일 떠 있으면서 정해진 시각마다 글을 하나씩 올리는 실행기.
+"""계속 떠 있으면서 평일 정해진 시각마다 글을 하나씩 올리는 실행기.
 
-GitHub 예약 실행(cron)은 이 계정에서 몇 시간씩 빠지기 일쑤라, 예약은 '하루 중
-아무 때나 한 번이라도 깨워 주는' 용도로만 쓴다. 깨어난 실행기는:
+GitHub 예약 실행(cron)은 이 계정에서 몇 시간씩 늦거나 빠진다. 그래서:
 
+  - 실행기는 하루가 끝나도 종료하지 않고 다음 날까지 기다린다.
+  - GitHub 잡 최대 시간(6시간)에 닿기 전에 다음 실행기를 직접 띄우고(handoff) 끝낸다.
+    → 한 번 시작되면 예약 실행 없이도 계속 이어진다.
+  - 예약 실행은 사슬이 끊겼을 때 다시 잇는 비상용이다. 이미 실행기가 돌고 있으면 바로 끝난다.
+
+발행 규칙:
   - 지금까지 지났어야 할 발행 횟수(SLOTS 중 지난 것)보다 오늘 올린 글이 적으면 하나 올린다.
-  - 밀린 게 여러 개면 MIN_GAP 분 간격을 두고 차례로 따라잡는다.
-  - 오늘 몫(len(SLOTS))을 다 채우거나 마감 시각이 지나면 끝낸다.
-  - GitHub 잡 최대 시간(6시간) 전에 자기 자신을 새로 띄우고 끝낸다.
-  - 이미 다른 실행기가 돌고 있으면 바로 끝낸다.
+  - 밀린 게 여러 개면 MIN_GAP 분 간격으로 따라잡는다. END 가 지나면 그날은 끝.
+  - 로그인 실패(쿠키 만료 등): 시크릿은 잡이 시작될 때만 읽히므로, 잠시 기다렸다가
+    새 실행기를 띄워 새 시크릿으로 다시 시도한다.
 """
 
 from __future__ import annotations
@@ -25,14 +29,16 @@ ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / ".state" / "posted.json"
 
 SLOTS = ["09:10", "09:50", "10:30", "11:10", "11:50", "12:30", "13:10", "13:50", "14:30", "15:10"]
-END = "16:20"          # 이 시각이 지나면 밀린 게 있어도 그날은 끝
-MIN_GAP = 10           # 따라잡을 때 글 사이 최소 간격(분)
-MAX_RUN = 5 * 60 + 30  # 이만큼 돌면 새 실행기를 띄우고 종료(분)
-MAX_FAILS = 3
+END = "16:20"           # 이 시각이 지나면 밀린 게 있어도 그날은 끝
+MIN_GAP = 10            # 따라잡을 때 글 사이 최소 간격(분)
+MAX_RUN = 5 * 60 + 30   # 이만큼 돌면 다음 실행기를 띄우고 종료(분)
+LOGIN_RETRY = 30        # 로그인 실패 시 이만큼 기다렸다가 새 실행기로 재시도(분)
+MAX_FAILS = 3           # 하루에 이만큼 연속 실패하면 그날은 쉼
 
 BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 RUN_ID = os.environ.get("GITHUB_RUN_ID", "")
+HANDOFF_FROM = os.environ.get("HANDOFF_FROM", "")  # 나를 띄운 이전 실행기 (기다리지 않음)
 
 
 def now() -> datetime:
@@ -40,7 +46,7 @@ def now() -> datetime:
 
 
 def log(msg: str):
-    print(f"[runner {now():%H:%M:%S}] {msg}", flush=True)
+    print(f"[runner {now():%m-%d %H:%M:%S}] {msg}", flush=True)
 
 
 def sh(*args: str, check=True) -> str:
@@ -57,9 +63,10 @@ def other_runner_active() -> bool:
              "--json", "databaseId,event", "--jq", ".[] | \"\\(.databaseId) \\(.event)\"", check=False)
     for line in out.splitlines():
         rid, _, event = line.partition(" ")
+        if rid in (RUN_ID, HANDOFF_FROM) or event not in ("schedule", "workflow_dispatch"):
+            continue
         # 동시에 깨어난 경우 둘 다 물러나지 않도록, 먼저 시작한(번호가 작은) 실행기만 남긴다
-        if rid != RUN_ID and event in ("schedule", "workflow_dispatch") and \
-                (not RUN_ID or int(rid) < int(RUN_ID)):
+        if not RUN_ID or int(rid) < int(RUN_ID):
             return True
     return False
 
@@ -98,57 +105,65 @@ def save_state():
     raise RuntimeError("발행 기록 푸시 실패")
 
 
-def relaunch():
+def handoff(reason: str):
+    log(f"{reason} → 다음 실행기를 띄우고 종료")
     if REPO:
-        log("최대 실행 시간에 가까워 새 실행기를 띄우고 종료합니다")
-        sh("gh", "workflow", "run", "post.yml", "--repo", REPO, "--ref", BRANCH, "-f", "mode=runner", check=False)
+        sh("gh", "workflow", "run", "post.yml", "--repo", REPO, "--ref", BRANCH,
+           "-f", "mode=runner", "-f", f"handoff={RUN_ID}", check=False)
 
 
 def main():
-    if now().weekday() >= 5:
-        log("주말이라 종료")
-        return
     if other_runner_active():
         log("이미 다른 실행기가 돌고 있어 종료")
         return
+    log("실행기 시작")
 
     started = time.monotonic()
-    last_post: float | None = None  # 아직 안 올렸으면 간격 제한 없음
+    last_post: float | None = None
+    skip_day = ""      # 휴장일·연속 실패로 쉬는 날짜
     fails = 0
     while True:
-        t = now()
-        if t.strftime("%H:%M") > END:
-            log("오늘 발행 시간이 끝나 종료")
-            return
-        posted = len(today_posts())
-        if posted >= len(SLOTS):
-            log(f"오늘 {posted}개 다 올려서 종료")
-            return
         if (time.monotonic() - started) / 60 > MAX_RUN:
-            relaunch()
+            handoff("최대 실행 시간 도달")
             return
 
-        due = due_count(t)
+        t = now()
+        today = t.strftime("%Y-%m-%d")
+        if t.weekday() >= 5 or skip_day == today or t.strftime("%H:%M") > END or due_count(t) == 0:
+            time.sleep(60)
+            continue
+
+        posted = len(today_posts())
         gap_ok = last_post is None or time.monotonic() - last_post >= MIN_GAP * 60
-        if posted < due and gap_ok:
-            log(f"발행 차례: 지금까지 {due}개 예정, 올린 것 {posted}개")
-            sh("git", "reset", "-q", "--hard", f"origin/{BRANCH}", check=False)
-            p = subprocess.run([sys.executable, "main.py"], cwd=ROOT)
-            if p.returncode == 3:
-                log("휴장일로 판단해 종료")
-                return
-            if p.returncode == 0:
-                save_state()
-                last_post = time.monotonic()
-                fails = 0
-            else:
-                fails += 1
-                log(f"발행 실패 ({fails}/{MAX_FAILS})")
-                if fails >= MAX_FAILS:
-                    raise SystemExit("연속 실패로 중단합니다. 로그를 확인하세요.")
-                time.sleep(5 * 60)
-                continue
-        time.sleep(60)
+        if posted >= due_count(t) or not gap_ok:
+            time.sleep(60)
+            continue
+
+        log(f"발행 차례: 지금까지 {due_count(t)}개 예정, 올린 것 {posted}개")
+        sh("git", "reset", "-q", "--hard", f"origin/{BRANCH}", check=False)
+        # 로그인부터 확인: 쿠키가 죽었으면 AI 분석(구독 사용량)을 쓰기 전에 멈춘다
+        rc = subprocess.run([sys.executable, "main.py", "--check-login"], cwd=ROOT).returncode
+        if rc == 0:
+            rc = subprocess.run([sys.executable, "main.py"], cwd=ROOT).returncode
+        if rc == 0:
+            save_state()
+            last_post = time.monotonic()
+            fails = 0
+        elif rc == 3:
+            log("휴장일로 판단, 오늘은 쉼")
+            skip_day = today
+        elif rc == 4:
+            log(f"로그인 실패. {LOGIN_RETRY}분 뒤 새 실행기로 다시 시도 (그사이 TISTORY_COOKIE 를 갱신하세요)")
+            time.sleep(LOGIN_RETRY * 60)
+            handoff("로그인 재시도")
+            return
+        else:
+            fails += 1
+            log(f"발행 실패 ({fails}/{MAX_FAILS})")
+            if fails >= MAX_FAILS:
+                log("연속 실패로 오늘은 쉽니다. 로그를 확인하세요.")
+                skip_day, fails = today, 0
+            time.sleep(5 * 60)
 
 
 if __name__ == "__main__":
