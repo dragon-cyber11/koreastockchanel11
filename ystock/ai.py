@@ -73,6 +73,8 @@ SYSTEM = """너는 한국 주식 블로그 '주식투자 비법노트_Y스탁'�
 - checklist: 앞으로 확인할 것 3개 (예: 다음 분기 실적, 공시된 계약 진행, 외국인 수급 지속 여부).
   데이터에 근거한 구체적인 항목으로.
 - 증권가 컨센서스(목표주가)가 있으면 현재가와 비교해 outlook에 한 번 언급한다. 오래된 값이면 그렇다고 쓴다.
+- 소속 테마가 함께 오르면 테마 순환매·동반 상승인지, 테마는 조용한데 혼자 오르면 개별 재료인지 구분해
+  move_reason에 반영한다. 편입 사유는 회사 사업 설명으로 활용한다.
 - 시장 지수 등락과 비교해 종목 고유 움직임인지 시장 영향인지 move_reason에 반영한다.
 - faq: 검색하는 사람이 궁금해할 질문 3개와 답(2~3문장). 예: 'OO 주가 왜 올랐나요?',
   'OO 앞으로 전망은?', 'OO 관련주는?'. 답은 본문 내용과 일치해야 하고 매수 권유처럼 쓰지 않는다.
@@ -110,6 +112,10 @@ def _summarize(d: StockData) -> str:
     cons = (f"목표주가 평균 {c['target']:,}원 (현재가 대비 {(c['target'] / d.price - 1) * 100:+.1f}%), "
             f"투자의견 평균 {c['mean']}/5, 기준일 {c['date']}") if c and c.get("target") and d.price else "(없음)"
     reps = "\n".join(f"- {r['date']} {r['broker']}: {r['title']}" for r in d.extra.get("researches", [])) or "(없음)"
+    th = "\n".join(
+        f"- {t['name']}: 테마 {t['change']:+.2f}% (상승 {t['rise']}/하락 {t['fall']}), 편입 사유: {t['reason'] or '-'}, "
+        f"테마 상위: " + ", ".join(f"{x['name']} {x['change_pct']:+.2f}%" for x in t['top'][:3] if x['change_pct'] is not None)
+        for t in d.extra.get("themes", []) if t.get("change") is not None) or "(없음)"
     ix = d.extra.get("index")
     idx = f"{ix['name']} {ix['close']} ({ix['change_pct']:+.2f}%)" if ix and ix.get("change_pct") is not None else "(미조회)"
     return f"""종목: {d.name}({d.code}) / {d.market} / 업종: {d.industry_name or '미상'}
@@ -123,6 +129,9 @@ def _summarize(d: StockData) -> str:
 {recent}
 
 시장 지수: {idx}
+
+[소속 테마 (네이버 증권)]
+{th}
 
 [증권가 컨센서스]
 {cons}

@@ -220,6 +220,31 @@ def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = No
         parts.append(_li(ai["checklist"]))
     parts.append(GAP)
 
+    ths = d.extra.get("themes") or []
+    if ths:
+        parts.append(H3.format(f"{n} 관련 테마"))
+        reason = max((t.get("reason") or "" for t in ths), key=len)
+        if reason:
+            parts.append(QUOTE.format(f"<b>테마 편입 사유</b><br />{escape(reason)}"))
+        rows = [_tr(["테마", "오늘 테마 등락", "상승 / 하락 종목"], head=True)]
+        for t in ths:
+            chg = f"{t['change']:+.2f}%" if t.get("change") is not None else "-"
+            rows.append(_tr([escape(t["name"]), chg, f"{t['rise']} / {t['fall']} (총 {t['total']})"]))
+        parts.append(TABLE.format("".join(rows)))
+        seen, top = set(), []
+        for x in sorted((x for t in ths for x in t.get("top", []) if x["change_pct"] is not None),
+                        key=lambda x: x["change_pct"], reverse=True):
+            if x["name"] not in seen:
+                seen.add(x["name"])
+                top.append(x)
+        if top:
+            parts.append(P.format("<br /><b>같은 테마 강세 종목</b>"))
+            rows = [_tr(["종목", "현재가", "등락률"], head=True)]
+            for x in top[:5]:
+                rows.append(_tr([escape(x["name"]), escape(x["price"]), f"{x['change_pct']:+.2f}%"]))
+            parts.append(TABLE.format("".join(rows)))
+        parts.append(GAP)
+
     parts.append(H3.format(f"{n} 유사 업종"))
     parts.append(QUOTE.format("<br />".join([
         f"<b>업종: {escape(d.industry_name or '-')}</b>",

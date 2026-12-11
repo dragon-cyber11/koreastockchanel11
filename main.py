@@ -81,8 +81,9 @@ def main():
           f"{d.market} {d.market_cap_rank}위 업종 {d.industry_name}", flush=True)
 
     workdir = OUT / f"{render.today()}_{code}"
-    from ystock import indicators
+    from ystock import indicators, themes
     d.extra["indicators"] = indicators.compute(d)
+    d.extra["themes"] = themes.for_stock(code)
     images = charts.build_all(d, workdir)
 
     if ai.available():
