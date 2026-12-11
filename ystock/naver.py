@@ -209,6 +209,34 @@ def _deal_trend(integ: dict) -> list[dict]:
     return out
 
 
+def _consensus(integ: dict) -> dict | None:
+    c = integ.get("consensusInfo") or {}
+    target = _num(c.get("priceTargetMean"))
+    mean = _num(c.get("recommMean"))
+    if not target and not mean:
+        return None
+    return {"target": int(target) if target else None, "mean": mean, "date": c.get("createDate", "")}
+
+
+def _researches(integ: dict, n: int = 5) -> list[dict]:
+    out = []
+    for r in (integ.get("researches") or [])[:n]:
+        w = str(r.get("wdt", ""))
+        out.append({"date": f"{w[:4]}-{w[4:6]}-{w[6:]}" if len(w) == 8 else w,
+                    "broker": r.get("bnm", ""), "title": r.get("tit", ""),
+                    "url": f"https://finance.naver.com/research/company_read.naver?nid={r.get('id')}"})
+    return out
+
+
+def _index(market_en: str) -> dict | None:
+    try:
+        j = _json(f"{M_API}/index/{market_en}/basic")
+    except RuntimeError:
+        return None
+    return {"name": j.get("stockName", market_en), "close": j.get("closePrice", ""),
+            "change_pct": _num(j.get("fluctuationsRatio"))}
+
+
 def fetch(code: str) -> StockData:
     basic = _json(f"{M_API}/stock/{code}/basic")
     integ = _json(f"{M_API}/stock/{code}/integration")
@@ -265,5 +293,8 @@ def fetch(code: str) -> StockData:
         disclosures=dart.recent(code),
         peer_table=peer_table,
         extra={"market_news": [n for n in all_news
-                               if n not in _related_news(basic["stockName"], all_news)][:3]},
+                               if n not in _related_news(basic["stockName"], all_news)][:3],
+               "consensus": _consensus(integ),
+               "researches": _researches(integ),
+               "index": _index(market_en)},
     )

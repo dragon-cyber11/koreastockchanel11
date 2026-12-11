@@ -70,6 +70,22 @@ def _fmt(v, f="{:,.0f}", suffix=""):
     return (f.format(v) + suffix) if v is not None else "-"
 
 
+def _vs_market(d: StockData) -> list[str]:
+    ix = d.extra.get("index")
+    if not ix or ix.get("change_pct") is None:
+        return []
+    gap = d.change_pct - ix["change_pct"]
+    return [f"<b>시장 대비: {escape(ix['name'])} {ix['change_pct']:+.2f}% / {escape(d.name)} {d.change_pct:+.2f}% "
+            f"(차이 {gap:+.2f}%p)</b>"]
+
+
+def _recomm(mean: float | None) -> str:
+    if mean is None:
+        return "-"
+    label = "강력 매수" if mean >= 4.5 else "매수" if mean >= 3.5 else "중립" if mean >= 2.5 else "매도"
+    return f"{label} ({mean:.2f}/5)"
+
+
 def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = None) -> str:
     ind = d.extra.get("indicators") or {}
     n = escape(d.name)
@@ -89,7 +105,7 @@ def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = No
         f"<b>현재가: {d.price:,}원 ({sign}{d.change:,}원, {sign}{d.change_pct:.2f}%)</b>",
         f"<b>시가총액: {escape(d.market_cap_text)}원{rank}</b>",
         f"<b>투자의견: {escape(ai['opinion'])}</b>",
-    ] + ([f"<b>기준: {_as_of(d)}</b>"] if _as_of(d) else []))))
+    ] + ([f"<b>기준: {_as_of(d)}</b>"] if _as_of(d) else []) + _vs_market(d))))
     if "chart_200" in images:
         parts.append(_img("chart_200"))
     parts.append(P.format(f"<br /><b>{escape(ai['move_label'])}:</b> {escape(ai['move_reason'])}"))
@@ -141,7 +157,46 @@ def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = No
                 _tr(["단기 지지 / 저항", f"{_fmt(ind['support'])} / {_fmt(ind['resist'])}", "최근 20거래일 저점 / 고점"]),
                 _tr(["기간 수익률", f"5일 {_fmt(ind['ret5'], '{:+.1f}', '%')}",
                      f"20일 {_fmt(ind['ret20'], '{:+.1f}', '%')} / 60일 {_fmt(ind['ret60'], '{:+.1f}', '%')}"])]
+        sg = ind.get("surge") or {}
+        if sg.get("count"):
+            rows.append(_tr(["과거 급등 후 흐름", f"{sg['count']}회",
+                             f"최근 1년 +10% 이상 급등 다음 5거래일 평균 {_fmt(sg['avg5'], '{:+.1f}', '%')}, "
+                             f"상승 확률 {_fmt(sg['up_ratio'], '{:.0f}', '%')}"]))
         parts.append(TABLE.format("".join(rows)))
+        parts.append(GAP)
+
+    if ind and (ai.get("scenario_up") or ai.get("scenario_down")):
+        parts.append(H3.format(f"{n} 가격대별 시나리오"))
+        rows = [_tr(["구분", "가격", "현재가 대비"], head=True)]
+        levels = ([(f"저항 {i + 1}", v) for i, v in enumerate(ind.get("above", []))][::-1]
+                  + [("<b>현재가</b>", d.price)]
+                  + [(f"지지 {i + 1}", v) for i, v in enumerate(ind.get("below", []))])
+        for label, v in levels:
+            diff = (v / d.price - 1) * 100 if d.price else 0
+            rows.append(_tr([label, f"{v:,}원", "-" if v == d.price else f"{diff:+.1f}%"]))
+        parts.append(TABLE.format("".join(rows)))
+        if ai.get("scenario_up"):
+            parts.append(P.format(f"<br /><b>📈 상승 시나리오:</b> {escape(ai['scenario_up'])}"))
+        if ai.get("scenario_down"):
+            parts.append(P.format(f"<b>📉 하락 시나리오:</b> {escape(ai['scenario_down'])}"))
+        parts.append(GAP)
+
+    cons = d.extra.get("consensus")
+    reps = d.extra.get("researches") or []
+    if (cons and cons.get("target")) or reps:
+        parts.append(H3.format(f"{n} 증권가 컨센서스"))
+        if cons and cons.get("target"):
+            up = (cons["target"] / d.price - 1) * 100 if d.price else 0
+            parts.append(QUOTE.format("<br />".join([
+                f"<b>목표주가 평균: {cons['target']:,}원 (현재가 대비 {up:+.1f}%)</b>",
+                f"<b>투자의견 평균: {_recomm(cons.get('mean'))}</b>",
+                f"<b>기준일: {escape(cons.get('date') or '-')}</b>"])))
+        if reps:
+            rows = [_tr(["날짜", "증권사", "리포트 제목"], head=True)]
+            for r in reps:
+                rows.append(_tr([escape(r["date"]), escape(r["broker"]),
+                                 f'<a href="{escape(r["url"], quote=True)}">{escape(r["title"])}</a>']))
+            parts.append(TABLE.format("".join(rows)))
         parts.append(GAP)
 
     parts.append(H3.format(f"{n} 인공지능 기반 분석"))
@@ -160,6 +215,9 @@ def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = No
     if ai.get("risks"):
         parts.append(P.format("<b>리스크 요인</b>"))
         parts.append(_li(ai["risks"]))
+    if ai.get("checklist"):
+        parts.append(P.format("<b>앞으로 체크할 포인트</b>"))
+        parts.append(_li(ai["checklist"]))
     parts.append(GAP)
 
     parts.append(H3.format(f"{n} 유사 업종"))

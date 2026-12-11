@@ -35,13 +35,17 @@ SCHEMA = {
         "summary": {"type": "array", "items": {"type": "string"}},
         "points": {"type": "array", "items": {"type": "string"}},
         "risks": {"type": "array", "items": {"type": "string"}},
+        "scenario_up": {"type": "string"},
+        "scenario_down": {"type": "string"},
+        "checklist": {"type": "array", "items": {"type": "string"}},
         "faq": {"type": "array", "items": {
             "type": "object",
             "properties": {"q": {"type": "string"}, "a": {"type": "string"}},
             "required": ["q", "a"], "additionalProperties": False}},
     },
     "required": ["move_label", "move_reason", "outlook", "opinion", "score", "score_reason", "tags",
-                 "title_keyword", "summary", "points", "risks", "faq"],
+                 "title_keyword", "summary", "points", "risks", "scenario_up", "scenario_down",
+                 "checklist", "faq"],
     "additionalProperties": False,
 }
 
@@ -63,6 +67,13 @@ SYSTEM = """너는 한국 주식 블로그 '주식투자 비법노트_Y스탁'�
 - score_reason: 항목별 점수(추세·수급·실적·밸류에이션) 중 높고 낮은 항목을 짚어 두세 문장.
 - summary: 글 맨 위 '핵심 요약' 3줄. 각 줄 40자 안팎, 숫자 포함.
 - points: 투자 포인트 2~3개, risks: 리스크 2~3개. 각 한 문장, 데이터 근거 포함.
+- scenario_up / scenario_down: 주어진 위·아래 가격대 숫자를 써서 '~원을 넘어 안착하면 ~원까지
+  열려 있다', '~원을 이탈하면 ~원까지 밀릴 수 있다'처럼 조건부 시나리오 2문장씩. 매수·매도 지시 금지.
+  과거 급등 후 5거래일 통계가 있으면 한쪽에 근거로 활용.
+- checklist: 앞으로 확인할 것 3개 (예: 다음 분기 실적, 공시된 계약 진행, 외국인 수급 지속 여부).
+  데이터에 근거한 구체적인 항목으로.
+- 증권가 컨센서스(목표주가)가 있으면 현재가와 비교해 outlook에 한 번 언급한다. 오래된 값이면 그렇다고 쓴다.
+- 시장 지수 등락과 비교해 종목 고유 움직임인지 시장 영향인지 move_reason에 반영한다.
 - faq: 검색하는 사람이 궁금해할 질문 3개와 답(2~3문장). 예: 'OO 주가 왜 올랐나요?',
   'OO 앞으로 전망은?', 'OO 관련주는?'. 답은 본문 내용과 일치해야 하고 매수 권유처럼 쓰지 않는다.
 - tags: 블로그 태그 5~8개 (종목명, 업종, 핵심 재료 키워드).
@@ -95,6 +106,12 @@ def _summarize(d: StockData) -> str:
     deal = "\n".join(f"- {x['date']} 외국인 {x['foreign']:+,}주, 기관 {x['organ']:+,}주, 개인 {x['individual']:+,}주 "
                      f"(외국인 보유율 {x['foreign_ratio']})" for x in d.deal_trend) or "(없음)"
     info = ", ".join(f"{k} {v}" for k, v in d.infos.items())
+    c = d.extra.get("consensus")
+    cons = (f"목표주가 평균 {c['target']:,}원 (현재가 대비 {(c['target'] / d.price - 1) * 100:+.1f}%), "
+            f"투자의견 평균 {c['mean']}/5, 기준일 {c['date']}") if c and c.get("target") and d.price else "(없음)"
+    reps = "\n".join(f"- {r['date']} {r['broker']}: {r['title']}" for r in d.extra.get("researches", [])) or "(없음)"
+    ix = d.extra.get("index")
+    idx = f"{ix['name']} {ix['close']} ({ix['change_pct']:+.2f}%)" if ix and ix.get("change_pct") is not None else "(미조회)"
     return f"""종목: {d.name}({d.code}) / {d.market} / 업종: {d.industry_name or '미상'}
 기준 시각: {d.traded_at} / 장 상태: {d.market_status}
 현재가 {d.price:,}원, 전일대비 {d.change:+,}원 ({d.change_pct:+.2f}%)
@@ -104,6 +121,13 @@ def _summarize(d: StockData) -> str:
 200일 최고 {hi:,} / 최저 {lo:,}
 최근 10거래일:
 {recent}
+
+시장 지수: {idx}
+
+[증권가 컨센서스]
+{cons}
+[최근 증권사 리포트]
+{reps}
 
 [연간 실적]
 {table(d.annual)}
@@ -142,6 +166,7 @@ def _clean(out: dict) -> dict:
     out["title_keyword"] = str(out.get("title_keyword", "")).strip()[:25]
     for k in ("summary", "points", "risks"):
         out[k] = [str(x).strip() for x in out.get(k, []) if str(x).strip()][:4]
+    out["checklist"] = [str(x).strip() for x in out.get("checklist", []) if str(x).strip()][:4]
     out["faq"] = [f for f in out.get("faq", []) if f.get("q") and f.get("a")][:4]
     return out
 
@@ -221,5 +246,6 @@ def placeholder(d: StockData) -> dict:
         "tags": [d.name, d.industry_name or "주식", "급등주", "이슈종목"],
         "title_keyword": "",
         "summary": ["(미리보기) 핵심 요약 자리"], "points": ["(미리보기)"], "risks": ["(미리보기)"],
+        "scenario_up": "(미리보기)", "scenario_down": "(미리보기)", "checklist": ["(미리보기)"],
         "faq": [{"q": "(미리보기) 질문", "a": "(미리보기) 답"}],
     }
