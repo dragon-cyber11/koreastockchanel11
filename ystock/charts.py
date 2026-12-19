@@ -131,7 +131,9 @@ def build_all(d: StockData, outdir: Path) -> dict[str, Path]:
 
 def thumbnail(d: StockData, keyword: str, score: int | None, date: str, path: Path) -> Path:
     """글 대표 이미지(목록 썸네일). 종목명·등락률·핵심 키워드·AI 점수."""
-    up = d.change_pct >= 0
+    wk = d.extra.get("weekly")
+    pct = wk["change_pct"] if wk else d.change_pct
+    up = pct >= 0
     accent = UP if up else DOWN
     fig = plt.figure(figsize=(9, 6), dpi=100)
     fig.patch.set_facecolor("#111827")
@@ -140,13 +142,13 @@ def thumbnail(d: StockData, keyword: str, score: int | None, date: str, path: Pa
     ax.set_ylim(0, 1)
     ax.axis("off")
     ax.add_patch(matplotlib.patches.Rectangle((0, 0.93), 1, 0.07, color=accent))
-    ax.text(0.05, 0.965, "HOT 이슈 종목 분석", color="white", fontsize=17, weight="bold", va="center")
+    ax.text(0.05, 0.965, "주간 인기 종목 분석" if wk else "HOT 이슈 종목 분석", color="white", fontsize=17, weight="bold", va="center")
     ax.text(0.95, 0.965, date, color="white", fontsize=14, va="center", ha="right")
     name_size = 44 if len(d.name) <= 8 else 34 if len(d.name) <= 12 else 26
     ax.text(0.05, 0.75, d.name, color="white", fontsize=name_size, weight="bold", va="center")
     ax.text(0.05, 0.62, f"{d.code} · {d.market} · {d.industry_name or ''}", color="#9ca3af", fontsize=15, va="center")
     arrow = "▲" if up else "▼"
-    ax.text(0.05, 0.44, f"{arrow} {d.change_pct:+.2f}%", color=accent, fontsize=48, weight="bold", va="center")
+    ax.text(0.05, 0.44, f"{arrow} {pct:+.2f}%", color=accent, fontsize=48, weight="bold", va="center")
     ax.text(0.05, 0.31, f"{d.price:,}원", color="white", fontsize=24, va="center")
     if keyword:
         ax.text(0.05, 0.16, f"# {keyword}", color="#fbbf24", fontsize=22, weight="bold", va="center")

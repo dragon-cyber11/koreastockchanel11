@@ -42,9 +42,14 @@ def recently_posted(state: list[dict]) -> set[str]:
     return {s["code"] for s in state if s["date"] >= cutoff}
 
 
-def pick(state: list[dict]) -> naver.Candidate:
+def pick(state: list[dict], weekly_mode: bool = False) -> naver.Candidate:
     skip = recently_posted(state)
-    for c in naver.hot_candidates():
+    if weekly_mode:
+        from ystock import weekly  # noqa: F811
+        cands = weekly.candidates()
+    else:
+        cands = naver.hot_candidates()
+    for c in cands:
         if c.code not in skip:
             return c
     raise SystemExit("올릴 만한 새 종목이 없습니다 (모두 최근에 올림).")
@@ -54,6 +59,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="발행하지 않고 out/ 에 미리보기만")
     ap.add_argument("--code", help="종목코드 지정 (생략 시 핫이슈 종목 자동 선택)")
+    ap.add_argument("--weekly", action="store_true", help="주간 인기 종목 글 (주말엔 자동)")
+    ap.add_argument("--daily", action="store_true", help="주말에도 일간 핫이슈 글로")
     ap.add_argument("--force", action="store_true", help="휴장일 확인을 건너뛰고 발행")
     ap.add_argument("--visibility", default=os.environ.get("POST_VISIBILITY", "public"),
                     choices=["public", "private"])
@@ -63,18 +70,26 @@ def main():
         from ystock import tistory
         sys.exit(0 if tistory.check_login() else 4)
 
+    from ystock import weekly
+    weekly_mode = args.weekly or (weekly.is_weekend() and not args.daily)
     state = load_state()
     if args.code:
         code, reason = args.code, "직접 지정"
     else:
-        c = pick(state)
+        c = pick(state, weekly_mode)
         code, reason = c.code, f"{c.source} ({c.change_pct:+.2f}%, 거래대금 {c.trading_value_eok:,.0f}억)"
     print(f"[선정] {code} - {reason}", flush=True)
 
     d = naver.fetch(code)
     last_day = d.daily[-1][0] if d.daily else ""
     today8 = render.today().replace("-", "")
-    if last_day != today8 and not (args.code or args.dry_run or args.force):
+    if weekly_mode:
+        d.extra["weekly"] = weekly.stats_for(code)
+        if not d.extra["weekly"]:
+            sys.exit("주간 데이터를 만들지 못했습니다.")
+        print(f"[주간] {d.extra['weekly']['start']}~{d.extra['weekly']['end']} "
+              f"{d.extra['weekly']['change_pct']:+.2f}%", flush=True)
+    elif last_day != today8 and not (args.code or args.dry_run or args.force):
         print(f"[건너뜀] 오늘({today8}) 거래 데이터가 없습니다 (마지막 거래일 {last_day}). 휴장일로 보고 발행하지 않습니다.")
         sys.exit(3)  # runner.py 가 휴장일로 알아보고 멈추는 코드
     print(f"[데이터] {d.name} {d.price:,}원 {d.change_pct:+.2f}% 시총 {d.market_cap_text} "

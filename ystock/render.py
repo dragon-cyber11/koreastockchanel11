@@ -26,6 +26,8 @@ def today() -> str:
 
 def title(d: StockData, keyword: str = "") -> str:
     kw = f" {keyword} -" if keyword else ""
+    if d.extra.get("weekly"):
+        return f"{d.name}({d.code}){kw} 주간 인기 종목 분석 및 의견({today()})"
     return f"{d.name}({d.code}){kw} HOT 이슈 종목 분석 및 의견({today()})"
 
 
@@ -110,6 +112,24 @@ def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = No
         parts.append(_img("chart_200"))
     parts.append(P.format(f"<br /><b>{escape(ai['move_label'])}:</b> {escape(ai['move_reason'])}"))
     parts.append(GAP)
+
+    wk = d.extra.get("weekly")
+    if wk:
+        parts.append(H3.format(f"{n} 이번 주 주가 흐름"))
+        parts.append(QUOTE.format("<br />".join([
+            f"<b>기간: {wk['start']} ~ {wk['end']}</b>",
+            f"<b>주간 등락률: {wk['change_pct']:+.2f}% ({wk['base_close']:,}원 → {wk['close']:,}원)</b>",
+            f"<b>주간 고가 / 저가: {wk['high']:,}원 / {wk['low']:,}원</b>",
+            f"<b>주간 거래대금: 약 {wk['value_eok']:,.0f}억원</b>",
+        ] + ([f"<b>주간 상승률 순위: {wk['rank']}위</b>"] if wk.get("rank") else []))))
+        rows = [_tr(["날짜", "종가", "등락률", "거래량"], head=True)]
+        for x in wk["days"]:
+            dt = f"{x['date'][4:6]}.{x['date'][6:]}"
+            color = "#e0352b" if x["pct"] > 0 else "#1f5fd1" if x["pct"] < 0 else "#333"
+            rows.append(_tr([dt, f"{x['close']:,}", f'<span style="color:{color};">{x["pct"]:+.2f}%</span>',
+                             f"{x['volume']:,}"]))
+        parts.append(TABLE.format("".join(rows)))
+        parts.append(GAP)
 
     parts.append(H3.format(f"{n} 주가 향후 전망"))
     if "chart_30" in images:
@@ -284,7 +304,8 @@ def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = No
             for p_ in prior[-3:][::-1]) + "</ul>")
         parts.append(GAP)
 
-    parts.append(P.format(f"<br />오늘의 핫이슈 주식 <b>{n}</b>에 대한 설명이었습니다."))
+    what = "이번 주 인기 주식" if d.extra.get("weekly") else "오늘의 핫이슈 주식"
+    parts.append(P.format(f"<br />{what} <b>{n}</b>에 대한 설명이었습니다."))
     parts.append(GAP)
     parts.append(P.format("<br /><b>매매에 관한 책임은 투자자 본인에게 있습니다.</b>"))
     return "\n".join(parts)

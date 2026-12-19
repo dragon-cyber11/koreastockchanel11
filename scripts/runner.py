@@ -7,6 +7,8 @@ GitHub 예약 실행(cron)은 이 계정에서 몇 시간씩 늦거나 빠진다
     → 한 번 시작되면 예약 실행 없이도 계속 이어진다.
   - 예약 실행은 사슬이 끊겼을 때 다시 잇는 비상용이다. 이미 실행기가 돌고 있으면 바로 끝난다.
 
+주말(토·일)에는 같은 시각에 '주간 인기 종목'(이번 주 상승률 상위) 글을 올린다 (main.py 가 알아서 판단).
+
 발행 규칙:
   - 지금까지 지났어야 할 발행 횟수(SLOTS 중 지난 것)보다 오늘 올린 글이 적으면 하나 올린다.
   - 밀린 게 여러 개면 MIN_GAP 분 간격으로 따라잡는다. END 가 지나면 그날은 끝.
@@ -155,6 +157,23 @@ class Keeper:
             os.environ["TISTORY_COOKIE"] = updated
 
 
+def record_universe():
+    """평일 장 마감 뒤 그날의 후보 종목을 기록해 둔다 (주말 '주간 인기 종목' 계산용)."""
+    from ystock import weekly
+    sh("git", "fetch", "-q", "origin", BRANCH, check=False)
+    sh("git", "reset", "-q", "--hard", f"origin/{BRANCH}", check=False)
+    try:
+        if not weekly.record_today():
+            return
+    except Exception as e:  # noqa: BLE001
+        log(f"주간 후보 기록 실패: {e}")
+        return
+    sh("git", "add", ".state/universe.json", check=False)
+    sh("git", "commit", "-q", "-m", f"universe: {now():%Y-%m-%d} 후보 기록", check=False)
+    if subprocess.run(["git", "push", "-q", "origin", f"HEAD:{BRANCH}"], cwd=ROOT).returncode == 0:
+        log("오늘 후보 종목 기록 (주간 인기 종목용)")
+
+
 def handoff(reason: str):
     log(f"{reason} → 다음 실행기를 띄우고 종료")
     if REPO:
@@ -173,6 +192,7 @@ def main():
     last_post: float | None = None
     skip_day = ""      # 휴장일·연속 실패로 쉬는 날짜
     fails = 0
+    recorded = ""      # 주간 후보 기록한 날짜
     while True:
         if (time.monotonic() - started) / 60 > MAX_RUN:
             handoff("최대 실행 시간 도달")
@@ -184,7 +204,10 @@ def main():
         catchup = CATCHUP_DATE == today
         due = len(SLOTS) if catchup else due_count(t)
         gap = CATCHUP_GAP if catchup else MIN_GAP
-        if t.weekday() >= 5 or skip_day == today or due == 0 or \
+        if t.weekday() < 5 and t.strftime("%H:%M") >= "15:40" and recorded != today:
+            record_universe()
+            recorded = today
+        if skip_day == today or due == 0 or \
                 (t.strftime("%H:%M") > END and not catchup):
             time.sleep(60)
             continue

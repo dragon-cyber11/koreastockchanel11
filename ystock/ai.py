@@ -75,6 +75,9 @@ SYSTEM = """너는 한국 주식 블로그 '주식투자 비법노트_Y스탁'�
 - 증권가 컨센서스(목표주가)가 있으면 현재가와 비교해 outlook에 한 번 언급한다. 오래된 값이면 그렇다고 쓴다.
 - 소속 테마가 함께 오르면 테마 순환매·동반 상승인지, 테마는 조용한데 혼자 오르면 개별 재료인지 구분해
   move_reason에 반영한다. 편입 사유는 회사 사업 설명으로 활용한다.
+- [주간 인기 종목 글]이면 오늘 하루가 아니라 이번 주 전체 흐름을 중심으로 쓴다. move_label은 주간 등락
+  기준으로 고르고, move_reason은 '이번 주 ~% 올랐습니다'처럼 주간 이유를, outlook은 '다음 주' 관점으로,
+  title_keyword와 summary도 주간 기준으로 쓴다.
 - 시장 지수 등락과 비교해 종목 고유 움직임인지 시장 영향인지 move_reason에 반영한다.
 - faq: 검색하는 사람이 궁금해할 질문 3개와 답(2~3문장). 예: 'OO 주가 왜 올랐나요?',
   'OO 앞으로 전망은?', 'OO 관련주는?'. 답은 본문 내용과 일치해야 하고 매수 권유처럼 쓰지 않는다.
@@ -116,6 +119,14 @@ def _summarize(d: StockData) -> str:
         f"- {t['name']}: 테마 {t['change']:+.2f}% (상승 {t['rise']}/하락 {t['fall']}), 편입 사유: {t['reason'] or '-'}, "
         f"테마 상위: " + ", ".join(f"{x['name']} {x['change_pct']:+.2f}%" for x in t['top'][:3] if x['change_pct'] is not None)
         for t in d.extra.get("themes", []) if t.get("change") is not None) or "(없음)"
+    wk = d.extra.get("weekly")
+    weekly_txt = ""
+    if wk:
+        days = ", ".join(f"{x['date'][4:]} {x['pct']:+.1f}%" for x in wk["days"])
+        weekly_txt = (f"\n[주간 인기 종목 글] 주말에 쓰는 '이번 주' 정리 글이다. 장은 닫혀 있다.\n"
+                      f"이번 주({wk['start']}~{wk['end']}) 등락률 {wk['change_pct']:+.2f}%, 고가 {wk['high']:,} 저가 {wk['low']:,}, "
+                      f"주간 거래대금 약 {wk['value_eok']:,.0f}억원, 주간 상승률 순위 {wk.get('rank', '?')}위\n"
+                      f"일별: {days}\n")
     ix = d.extra.get("index")
     idx = f"{ix['name']} {ix['close']} ({ix['change_pct']:+.2f}%)" if ix and ix.get("change_pct") is not None else "(미조회)"
     return f"""종목: {d.name}({d.code}) / {d.market} / 업종: {d.industry_name or '미상'}
@@ -128,7 +139,7 @@ def _summarize(d: StockData) -> str:
 최근 10거래일:
 {recent}
 
-시장 지수: {idx}
+시장 지수: {idx}{weekly_txt}
 
 [소속 테마 (네이버 증권)]
 {th}
