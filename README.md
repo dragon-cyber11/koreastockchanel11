@@ -27,6 +27,7 @@ GitHub 예약 실행은 몇 시간씩 늦거나 빠지는 일이 잦아서, 실�
 | 이름 | 종류 | 설명 |
 |---|---|---|
 | `TISTORY_COOKIE` | Secret | 브라우저 F12에서 복사한 티스토리 로그인 쿠키 (`TSSESSION=...` 또는 값만). 이것만 있으면 카카오 아이디·비번은 필요 없음 |
+| `SECRET_WRITE_TOKEN` | Secret | (권장) 티스토리가 쿠키를 갱신하면 `TISTORY_COOKIE` 시크릿에 자동 저장하기 위한 토큰. Fine-grained PAT, 이 저장소만, 권한 Secrets: Read and write |
 | `KAKAO_ID` | Secret, 선택 | 쿠키 대신 쓸 카카오 계정 (이메일/전화번호) |
 | `KAKAO_PW` | Secret, 선택 | 카카오 비밀번호 |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Secret | Claude 구독 토큰. 컴퓨터의 Claude Code에서 `claude setup-token` 실행 후 나온 값. 구독 사용량에서 차감 |

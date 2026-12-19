@@ -2,3 +2,4 @@ anthropic>=2.17
 matplotlib>=3.9
 requests>=2.31
 playwright>=1.48
+pynacl>=1.5

@@ -37,7 +37,7 @@ MIN_GAP = 10            # 따라잡을 때 글 사이 최소 간격(분)
 MAX_RUN = 5 * 60 + 30   # 이만큼 돌면 다음 실행기를 띄우고 종료(분)
 LOGIN_RETRY = 30        # 로그인 실패 시 이만큼 기다렸다가 새 실행기로 재시도(분)
 MAX_FAILS = 3           # 하루에 이만큼 연속 실패하면 그날은 쉼
-KEEPALIVE = 15          # 이 간격(분)마다 티스토리 세션을 살려 둠 (약 1시간 미사용 시 로그아웃 대비)
+KEEPALIVE = 10          # 이 간격(분)마다 브라우저로 티스토리 세션을 살려 둠
 
 BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
@@ -112,25 +112,45 @@ def save_state():
 
 
 class Keeper:
-    """티스토리 세션을 주기적으로 살려 두고, 지금 쓸 쿠키를 TISTORY_COOKIE 로 넘긴다."""
+    """티스토리 세션을 주기적으로 살려 두고, 지금 쓸 쿠키를 TISTORY_COOKIE 로 넘긴다.
+
+    쿠키가 갱신되면 시크릿에도 저장해 다음 실행기가 최신 쿠키로 시작하게 한다.
+    로그인이 풀리면 이슈로 알리고, 다시 되면 이슈를 닫는다.
+    """
 
     def __init__(self):
         self.cookie = os.environ.get("TISTORY_COOKIE", "").strip()
-        self.alive, self.cookie = session.keepalive(self.cookie) if self.cookie else (False, "")
-        os.environ["TISTORY_COOKIE"] = self.cookie
-        self.last = time.monotonic()
-        log(f"로그인 세션: {'정상' if self.alive else '로그인 안 됨 - TISTORY_COOKIE 갱신 필요'}")
+        self.alive = False
+        self.last = 0.0
+        self.saved_at = 0.0
+        self.tick(force=True, first=True)
 
-    def tick(self, force: bool = False):
+    def _check(self) -> tuple[bool, str]:
+        try:
+            return session.browser_keepalive(self.cookie)
+        except Exception as e:  # noqa: BLE001 - 브라우저가 안 되면 단순 요청으로
+            log(f"브라우저 세션 유지 실패({type(e).__name__}), 단순 요청으로 확인")
+            return session.keepalive(self.cookie)
+
+    def tick(self, force: bool = False, first: bool = False):
         if not force and time.monotonic() - self.last < KEEPALIVE * 60:
             return
         self.last = time.monotonic()
-        ok, updated = session.keepalive(self.cookie)
-        if ok != self.alive:
+        ok, updated = self._check() if self.cookie else (False, "")
+        if first or ok != self.alive:
             log(f"로그인 세션: {'정상' if ok else '풀림 - TISTORY_COOKIE 갱신 필요'}")
+            session.alert(logged_out=not ok)
         self.alive = ok
-        if ok and updated != self.cookie:
-            log("티스토리가 쿠키를 갱신함 (이 실행기 안에서 새 값 사용)")
+        if ok and session.important_changed(self.cookie, updated):
+            urgent = session.parse(self.cookie).get("TSSESSION") != session.parse(updated).get("TSSESSION")
+            self.cookie = updated
+            os.environ["TISTORY_COOKIE"] = updated
+            if urgent or time.monotonic() - self.saved_at > 3600:
+                saved = session.save_secret(updated)
+                self.saved_at = time.monotonic()
+                log("티스토리가 쿠키를 갱신함 → " + ("시크릿에 저장" if saved else
+                    "이 실행기 안에서만 사용 (SECRET_WRITE_TOKEN 없음)"))
+        elif ok:  # 분석용 쿠키만 바뀜: 이 실행기 안에서만 갱신
             self.cookie = updated
             os.environ["TISTORY_COOKIE"] = updated
 

@@ -40,6 +40,7 @@ on:
 permissions:
   contents: write
   actions: write   # 실행기 중복 확인 및 6시간 전에 자기 자신 다시 띄우기
+  issues: write    # 로그인 풀림 알림 이슈
 
 jobs:
   post:
@@ -76,6 +77,7 @@ jobs:
           KAKAO_ID: ${{ secrets.KAKAO_ID }}
           KAKAO_PW: ${{ secrets.KAKAO_PW }}
           TISTORY_COOKIE: ${{ secrets.TISTORY_COOKIE }}
+          SECRET_WRITE_TOKEN: ${{ secrets.SECRET_WRITE_TOKEN }}
           TISTORY_BLOG: ystock77
           TISTORY_CATEGORY: 주식투자
           TISTORY_CATEGORY_ID: ${{ vars.TISTORY_CATEGORY_ID }}
