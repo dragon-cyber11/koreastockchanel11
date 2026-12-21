@@ -34,17 +34,20 @@ ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / ".state" / "posted.json"
 
 SLOTS = ["09:10", "09:50", "10:30", "11:10", "11:50", "12:30", "13:10", "13:50", "14:30", "15:10"]
-END = "16:20"           # 이 시각이 지나면 밀린 게 있어도 그날은 끝
+END = "21:00"           # 이 시각이 지나면 밀린 게 있어도 그날은 끝 (로그인 늦게 복구돼도 그날 몫 채움)
 MIN_GAP = 10            # 따라잡을 때 글 사이 최소 간격(분)
 MAX_RUN = 5 * 60 + 30   # 이만큼 돌면 다음 실행기를 띄우고 종료(분)
-LOGIN_RETRY = 30        # 로그인 실패 시 이만큼 기다렸다가 새 실행기로 재시도(분)
+LOGIN_RETRY = 5         # 로그인 실패 시 이만큼 기다렸다가 새 실행기(새 서버·IP)로 재시도(분)
+LOGIN_RETRY_LONG = 30   # 같은 날 여러 번 실패하면 이 간격으로
 MAX_FAILS = 3           # 하루에 이만큼 연속 실패하면 그날은 쉼
 KEEPALIVE = 10          # 이 간격(분)마다 브라우저로 티스토리 세션을 살려 둠
 
 BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 RUN_ID = os.environ.get("GITHUB_RUN_ID", "")
-HANDOFF_FROM = os.environ.get("HANDOFF_FROM", "")  # 나를 띄운 이전 실행기 (기다리지 않음)
+_HANDOFF = os.environ.get("HANDOFF_FROM", "")      # "이전 실행기 id[:같은 날 로그인 재시도 횟수]"
+HANDOFF_FROM = _HANDOFF.split(":")[0]               # 나를 띄운 이전 실행기 (기다리지 않음)
+LOGIN_TRIES = int(_HANDOFF.split(":")[1]) if ":" in _HANDOFF else 0
 CATCHUP_DATE = os.environ.get("CATCHUP_DATE", "")  # 이 날짜(KST)는 시간 상관없이 하루 몫을 바로 채움
 CATCHUP_GAP = 3                                      # 그때 글 사이 간격(분)
 
@@ -125,13 +128,17 @@ class Keeper:
         self.alive = False
         self.last = 0.0
         self.saved_at = 0.0
+        self.browser_fails = 0
         self.tick(force=True, first=True)
 
     def _check(self) -> tuple[bool, str]:
         try:
-            return session.browser_keepalive(self.cookie)
+            r = session.browser_keepalive(self.cookie)
+            self.browser_fails = 0
+            return r
         except Exception as e:  # noqa: BLE001 - 브라우저가 안 되면 단순 요청으로
-            log(f"브라우저 세션 유지 실패({type(e).__name__}), 단순 요청으로 확인")
+            self.browser_fails += 1
+            log(f"브라우저 세션 유지 실패({type(e).__name__}) {self.browser_fails}회, 단순 요청으로 확인")
             return session.keepalive(self.cookie)
 
     def tick(self, force: bool = False, first: bool = False):
@@ -174,11 +181,12 @@ def record_universe():
         log("오늘 후보 종목 기록 (주간 인기 종목용)")
 
 
-def handoff(reason: str):
+def handoff(reason: str, tries: int = 0):
     log(f"{reason} → 다음 실행기를 띄우고 종료")
     if REPO:
+        tag = f"{RUN_ID}:{tries}" if tries else RUN_ID
         sh("gh", "workflow", "run", "post.yml", "--repo", REPO, "--ref", BRANCH,
-           "-f", "mode=runner", "-f", f"handoff={RUN_ID}", check=False)
+           "-f", "mode=runner", "-f", f"handoff={tag}", check=False)
 
 
 def main():
@@ -199,6 +207,9 @@ def main():
             return
 
         keeper.tick()
+        if keeper.browser_fails >= 3:
+            handoff("이 서버에서 티스토리 브라우저 접속이 계속 안 됨")
+            return
         t = now()
         today = t.strftime("%Y-%m-%d")
         catchup = CATCHUP_DATE == today
@@ -232,10 +243,14 @@ def main():
         elif rc == 3:
             log("휴장일로 판단, 오늘은 쉼")
             skip_day = today
-        elif rc == 4:
-            log(f"로그인 실패. {LOGIN_RETRY}분 뒤 새 실행기로 다시 시도 (그사이 TISTORY_COOKIE 를 갱신하세요)")
-            time.sleep(LOGIN_RETRY * 60)
-            handoff("로그인 재시도")
+        elif rc in (4, 5):
+            # 티스토리는 서버(IP)에 따라 로그인이 안 되거나 접속이 막히기도 한다.
+            # 새 실행기는 다른 서버에서 뜨므로 처음 몇 번은 빨리, 그 뒤엔 30분 간격으로 다시 시도.
+            wait = LOGIN_RETRY if LOGIN_TRIES < 4 else LOGIN_RETRY_LONG
+            why = "로그인 실패" if rc == 4 else "티스토리 접속 실패(이 서버 IP 문제로 보임)"
+            log(f"{why}. {wait}분 뒤 다른 서버의 새 실행기로 다시 시도 ({LOGIN_TRIES + 1}번째)")
+            time.sleep(wait * 60)
+            handoff("로그인 재시도", LOGIN_TRIES + 1)
             return
         else:
             fails += 1

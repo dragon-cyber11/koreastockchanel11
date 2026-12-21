@@ -195,9 +195,18 @@ def _related_news(name: str, items: list[dict]) -> list[dict]:
     return [n for n in items if key in (n["title"] + n["body"]).replace(" ", "")]
 
 
-def _deal_trend(integ: dict) -> list[dict]:
+def _trend(code: str, n: int = 30) -> list[dict]:
+    """최근 n거래일 투자자별 순매수 (최근 날짜부터)."""
+    try:
+        rows = _json(f"{M_API}/stock/{code}/trend", pageSize=n)
+    except Exception:  # noqa: BLE001
+        return []
+    return _deal_trend({"dealTrendInfos": rows}, n)
+
+
+def _deal_trend(integ: dict, n: int = 5) -> list[dict]:
     out = []
-    for x in (integ.get("dealTrendInfos") or [])[:5]:
+    for x in (integ.get("dealTrendInfos") or [])[:n]:
         out.append({
             "date": x.get("bizdate", ""),
             "foreign": int(_num(x.get("foreignerPureBuyQuant")) or 0),
@@ -295,6 +304,7 @@ def fetch(code: str) -> StockData:
         extra={"market_news": [n for n in all_news
                                if n not in _related_news(basic["stockName"], all_news)][:3],
                "consensus": _consensus(integ),
+               "trend": _trend(code),
                "researches": _researches(integ),
                "index": _index(market_en)},
     )

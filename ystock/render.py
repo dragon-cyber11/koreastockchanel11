@@ -155,6 +155,8 @@ def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = No
                              escape(x["foreign_ratio"])]))
         parts.append(TABLE.format("".join(rows)))
         parts.append(P.format("단위: 주 (순매수 +, 순매도 -)"))
+        if "flow" in images:
+            parts.append(_img("flow"))
         parts.append(GAP)
 
     if d.news:

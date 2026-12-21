@@ -68,7 +68,13 @@ def main():
     args = ap.parse_args()
     if args.check_login:
         from ystock import tistory
-        sys.exit(0 if tistory.check_login() else 4)
+        try:
+            sys.exit(0 if tistory.check_login() else 4)
+        except Exception as e:  # noqa: BLE001 - 접속 자체가 안 됨(이 서버 IP 차단 등)
+            if isinstance(e, SystemExit):
+                raise
+            print(f"[로그인 확인] 티스토리 접속 실패: {type(e).__name__}", flush=True)
+            sys.exit(5)  # runner.py 가 '다른 서버(IP)로 다시' 로 알아보는 코드
 
     from ystock import weekly
     weekly_mode = args.weekly or (weekly.is_weekend() and not args.daily)
