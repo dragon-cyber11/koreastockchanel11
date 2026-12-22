@@ -38,7 +38,7 @@ END = "21:00"           # 이 시각이 지나면 밀린 게 있어도 그날은
 MIN_GAP = 10            # 따라잡을 때 글 사이 최소 간격(분)
 MAX_RUN = 5 * 60 + 30   # 이만큼 돌면 다음 실행기를 띄우고 종료(분)
 LOGIN_RETRY = 5         # 로그인 실패 시 이만큼 기다렸다가 새 실행기(새 서버·IP)로 재시도(분)
-LOGIN_RETRY_LONG = 30   # 같은 날 여러 번 실패하면 이 간격으로
+LOGIN_RETRY_LONG = 15   # 여러 번 실패하면 이 간격으로
 MAX_FAILS = 3           # 하루에 이만큼 연속 실패하면 그날은 쉼
 KEEPALIVE = 10          # 이 간격(분)마다 브라우저로 티스토리 세션을 살려 둠
 
@@ -128,18 +128,11 @@ class Keeper:
         self.alive = False
         self.last = 0.0
         self.saved_at = 0.0
-        self.browser_fails = 0
         self.tick(force=True, first=True)
 
     def _check(self) -> tuple[bool, str]:
-        try:
-            r = session.browser_keepalive(self.cookie)
-            self.browser_fails = 0
-            return r
-        except Exception as e:  # noqa: BLE001 - 브라우저가 안 되면 단순 요청으로
-            self.browser_fails += 1
-            log(f"브라우저 세션 유지 실패({type(e).__name__}) {self.browser_fails}회, 단순 요청으로 확인")
-            return session.keepalive(self.cookie)
+        # 일반 요청으로 세션 유지 (일부 서버에서 브라우저 접속이 막혀 브라우저는 쓰지 않음)
+        return session.keepalive(self.cookie)
 
     def tick(self, force: bool = False, first: bool = False):
         if not force and time.monotonic() - self.last < KEEPALIVE * 60:
@@ -148,7 +141,9 @@ class Keeper:
         ok, updated = self._check() if self.cookie else (False, "")
         if first or ok != self.alive:
             log(f"로그인 세션: {'정상' if ok else '풀림 - TISTORY_COOKIE 갱신 필요'}")
-            session.alert(logged_out=not ok)
+            # 서버(IP)에 따라 잠깐 안 되는 경우가 많아, 여러 서버에서 계속 안 될 때만 알림 (메일 폭탄 방지)
+            if ok or LOGIN_TRIES >= 6:
+                session.alert(logged_out=not ok)
         self.alive = ok
         if ok and session.important_changed(self.cookie, updated):
             urgent = session.parse(self.cookie).get("TSSESSION") != session.parse(updated).get("TSSESSION")
@@ -207,9 +202,6 @@ def main():
             return
 
         keeper.tick()
-        if keeper.browser_fails >= 3:
-            handoff("이 서버에서 티스토리 브라우저 접속이 계속 안 됨")
-            return
         t = now()
         today = t.strftime("%Y-%m-%d")
         catchup = CATCHUP_DATE == today
@@ -246,7 +238,7 @@ def main():
         elif rc in (4, 5):
             # 티스토리는 서버(IP)에 따라 로그인이 안 되거나 접속이 막히기도 한다.
             # 새 실행기는 다른 서버에서 뜨므로 처음 몇 번은 빨리, 그 뒤엔 30분 간격으로 다시 시도.
-            wait = LOGIN_RETRY if LOGIN_TRIES < 4 else LOGIN_RETRY_LONG
+            wait = LOGIN_RETRY if LOGIN_TRIES < 10 else LOGIN_RETRY_LONG
             why = "로그인 실패" if rc == 4 else "티스토리 접속 실패(이 서버 IP 문제로 보임)"
             log(f"{why}. {wait}분 뒤 다른 서버의 새 실행기로 다시 시도 ({LOGIN_TRIES + 1}번째)")
             time.sleep(wait * 60)

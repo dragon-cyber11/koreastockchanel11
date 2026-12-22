@@ -217,6 +217,89 @@ def publish(title: str, html: str, images: dict[str, Path], tags: list[str],
             browser.close()
 
 
+# ---------------------------------------------------------------- 브라우저 없이 (requests)
+# 일부 GitHub 서버에서는 Playwright 브라우저의 티스토리 접속만 시간 초과로 막히고
+# 일반 HTTP 요청은 된다. 발행에 필요한 건 전부 HTTP 요청이므로 이 방식을 먼저 쓴다.
+
+def _req_session():
+    import requests
+
+    from .session import UA, parse
+    s = requests.Session()
+    s.headers.update({"User-Agent": UA, "Referer": f"{BASE}/manage/newpost/", "Origin": BASE,
+                      "Accept-Language": "ko-KR,ko;q=0.9"})
+    for k, v in parse(os.environ.get("TISTORY_COOKIE", "")).items():
+        s.cookies.set(k, v, domain=".tistory.com", path="/")
+    return s
+
+
+def _req_logged_in(s) -> bool:
+    r = s.get(f"{BASE}/manage", allow_redirects=False, timeout=20)
+    loc = r.headers.get("location", "")
+    return r.status_code == 200 or (r.status_code in (301, 302) and "auth/login" not in loc
+                                     and loc.startswith(BASE))
+
+
+def check_login_requests() -> bool:
+    ok = bool(os.environ.get("TISTORY_COOKIE", "").strip()) and _req_logged_in(_req_session())
+    print(f"[로그인 확인] {'정상' if ok else '실패 - 쿠키 만료 또는 로그아웃됨'}", flush=True)
+    return ok
+
+
+def publish_requests(title: str, html: str, images: dict[str, Path], tags: list[str],
+                     visibility: str = "public") -> str:
+    s = _req_session()
+    if not _req_logged_in(s):
+        raise LoginError("TISTORY_COOKIE 로 로그인되지 않습니다 (만료 또는 로그아웃됨).")
+    print("[로그인] 성공 (요청 방식)", flush=True)
+    s.get(f"{BASE}/manage/newpost/", timeout=30)
+
+    for key, path in images.items():
+        r = s.post(f"{BASE}/manage/post/attach.json", timeout=60,
+                   files={"file": (path.name, path.read_bytes(), "image/png")})
+        if not r.ok:
+            raise TistoryError(f"이미지 업로드 실패 {r.status_code}: {r.text[:300]}")
+        data = r.json()
+        if data.get("replacer"):
+            tag = f"<p>{data['replacer']}</p>"
+        elif data.get("url"):
+            tag = f'<p><img src="{data["url"]}" alt="{path.stem}"/></p>'
+        else:
+            raise TistoryError(f"이미지 업로드 응답을 해석할 수 없음: {r.text[:300]}")
+        html = html.replace("{{IMG:%s}}" % key, tag)
+        print(f"[이미지] {key} 업로드", flush=True)
+
+    cat_id = int(os.environ.get("TISTORY_CATEGORY_ID") or 0)
+    name = os.environ.get("TISTORY_CATEGORY", "주식투자")
+    if not cat_id and name:
+        try:
+            data = s.get(f"{BASE}/manage/category.json", timeout=20).json()
+            stack = list(data.get("categories", data if isinstance(data, list) else []))
+            while stack:
+                c = stack.pop()
+                if c.get("name") == name or c.get("label") == name:
+                    cat_id = int(c["id"])
+                    break
+                stack.extend(c.get("children") or [])
+        except Exception:  # noqa: BLE001
+            pass
+    payload = {
+        "id": "0", "title": title, "content": html, "slogan": "",
+        "visibility": 20 if visibility == "public" else 0, "category": cat_id,
+        "tag": ",".join(tags), "published": 1, "password": "", "uselessMarginForEntry": 1,
+        "daumLike": "401", "cclCommercial": 0, "cclDerive": 0, "type": "post",
+        "attachments": [], "recaptchaValue": "", "draftSequence": None,
+    }
+    r = s.post(f"{BASE}/manage/post.json", data=json.dumps(payload), timeout=60,
+               headers={"Content-Type": "application/json;charset=UTF-8"})
+    if not r.ok:
+        DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+        (DEBUG_DIR / "publish_response.txt").write_text(f"{r.status_code}\n{r.text}")
+        raise TistoryError(f"글 발행 실패 {r.status_code}: {r.text[:300]}")
+    data = r.json() if r.text.strip().startswith("{") else {}
+    return data.get("entryUrl") or data.get("url") or BASE
+
+
 def check_login() -> bool:
     """쿠키(또는 카카오 계정)로 로그인되는지만 확인한다."""
     with sync_playwright() as p:

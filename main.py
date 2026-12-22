@@ -69,7 +69,7 @@ def main():
     if args.check_login:
         from ystock import tistory
         try:
-            sys.exit(0 if tistory.check_login() else 4)
+            sys.exit(0 if tistory.check_login_requests() else 4)
         except Exception as e:  # noqa: BLE001 - 접속 자체가 안 됨(이 서버 IP 차단 등)
             if isinstance(e, SystemExit):
                 raise
@@ -138,7 +138,13 @@ def main():
 
     from ystock import tistory  # Playwright는 실제 발행 때만 필요
     try:
-        url = tistory.publish(title, html, images, analysis["tags"], visibility=args.visibility)
+        try:
+            url = tistory.publish_requests(title, html, images, analysis["tags"], visibility=args.visibility)
+        except tistory.LoginError:
+            raise
+        except Exception as e:  # noqa: BLE001 - 요청 방식이 안 되면 브라우저로
+            print(f"[발행] 요청 방식 실패({type(e).__name__}: {str(e)[:150]}), 브라우저로 다시 시도", flush=True)
+            url = tistory.publish(title, html, images, analysis["tags"], visibility=args.visibility)
     except tistory.LoginError as e:
         print(f"[로그인 실패] {e}", flush=True)
         sys.exit(4)  # runner.py 가 로그인 문제로 알아보는 코드
