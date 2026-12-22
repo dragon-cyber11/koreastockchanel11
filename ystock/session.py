@@ -39,8 +39,8 @@ def to_str(c: dict[str, str]) -> str:
     return "; ".join(f"{k}={v}" for k, v in c.items())
 
 
-def keepalive(cookie: str) -> tuple[bool, str]:
-    """관리 페이지를 한 번 열어 세션을 살린다. (로그인 상태, 갱신된 쿠키 문자열)"""
+def keepalive(cookie: str) -> tuple[bool | None, str]:
+    """관리 페이지를 한 번 열어 세션을 살린다. (로그인 상태 — 접속 자체가 안 되면 None, 갱신된 쿠키 문자열)"""
     c = parse(cookie)
     if not c:
         return False, cookie
@@ -48,7 +48,7 @@ def keepalive(cookie: str) -> tuple[bool, str]:
         r = requests.get(f"{BASE}/manage", headers={"User-Agent": UA, "Cookie": to_str(c)},
                          allow_redirects=False, timeout=20)
     except requests.RequestException:
-        return True, cookie  # 네트워크 일시 오류는 로그인 실패로 보지 않음
+        return None, cookie  # 접속 불가: 로그인 여부를 알 수 없음
     loc = r.headers.get("location", "")
     ok = r.status_code == 200 or (r.status_code in (301, 302) and "auth/login" not in loc)
     for k, v in r.cookies.items():

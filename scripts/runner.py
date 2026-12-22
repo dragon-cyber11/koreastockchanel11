@@ -139,6 +139,10 @@ class Keeper:
             return
         self.last = time.monotonic()
         ok, updated = self._check() if self.cookie else (False, "")
+        if ok is None:
+            if first:
+                log("로그인 세션: 이 서버에서 티스토리 접속 안 됨 (확인 불가)")
+            return
         if first or ok != self.alive:
             log(f"로그인 세션: {'정상' if ok else '풀림 - TISTORY_COOKIE 갱신 필요'}")
             # 서버(IP)에 따라 잠깐 안 되는 경우가 많아, 여러 서버에서 계속 안 될 때만 알림 (메일 폭탄 방지)
