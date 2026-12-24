@@ -141,8 +141,12 @@ def alert(logged_out: bool):
         if logged_out and not mine:
             owner = repo.split("/")[0]
             _gh("POST", "/issues", token, json={"title": ALERT_TITLE, "body": (
-                f"@{owner} 자동 발행이 멈췄습니다. 브라우저에서 티스토리에 로그인한 뒤 쿠키를 복사해 "
-                f"아래 시크릿을 갱신하세요. 갱신하면 30분 안에 자동으로 다시 시작되고 이 이슈는 저절로 닫힙니다.\n\n"
+                f"@{owner} 자동 발행이 멈췄습니다. 아래 순서로 쿠키를 갱신하면 15분 안에 자동으로 다시 시작되고 "
+                f"밀린 글도 채웁니다. 이 이슈는 저절로 닫힙니다.\n\n"
+                f"1. 크롬 **시크릿 창**(Ctrl+Shift+N)에서 티스토리 로그인 (카카오 로그인 화면에서 '로그인 상태 유지' 체크)\n"
+                f"2. https://ystock77.tistory.com/manage 열고 F12 → Network → 새로고침 → `manage` 요청 → Request Headers 의 `cookie:` 값 전체 복사\n"
+                f"3. 아래 시크릿에 붙여넣기\n"
+                f"4. 시크릿 창은 **로그아웃 누르지 말고** 그냥 닫기\n\n"
                 f"https://github.com/{repo}/settings/secrets/actions/TISTORY_COOKIE")})
         elif not logged_out:
             for i in mine:

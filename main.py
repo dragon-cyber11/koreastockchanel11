@@ -68,8 +68,14 @@ def main():
     args = ap.parse_args()
     if args.check_login:
         from ystock import tistory
+        kakao = bool(os.environ.get("KAKAO_ID") and os.environ.get("KAKAO_PW"))
         try:
-            sys.exit(0 if tistory.check_login_requests() else 4)
+            if tistory.check_login_requests():
+                sys.exit(0)
+            if kakao:
+                print("[로그인 확인] 쿠키는 만료됐지만 카카오 계정으로 다시 로그인해서 발행합니다", flush=True)
+                sys.exit(0)
+            sys.exit(4)
         except Exception as e:  # noqa: BLE001 - 접속 자체가 안 됨(이 서버 IP 차단 등)
             if isinstance(e, SystemExit):
                 raise
@@ -126,7 +132,10 @@ def main():
     prior = [s_ for s_ in state if s_.get("code") == code and s_.get("visibility") == "public"
              and s_.get("url", "").rstrip("/").split("/")[-1].isdigit()]
     title = render.title(d, analysis.get("title_keyword", ""))
-    html = render.body(d, analysis, set(images), prior)
+    others = [s_ for s_ in state if s_.get("date") == render.today() and s_.get("code") != code
+              and s_.get("visibility") == "public"
+              and s_.get("url", "").rstrip("/").split("/")[-1].isdigit()][-5:]
+    html = render.body(d, analysis, set(images), prior, others)
     (workdir / "post.html").write_text(html)
     (workdir / "preview.html").write_text(render.preview_page(title, html, images))
     (workdir / "meta.json").write_text(json.dumps(
@@ -141,7 +150,10 @@ def main():
         try:
             url = tistory.publish_requests(title, html, images, analysis["tags"], visibility=args.visibility)
         except tistory.LoginError:
-            raise
+            if not (os.environ.get("KAKAO_ID") and os.environ.get("KAKAO_PW")):
+                raise
+            print("[발행] 쿠키 만료 → 카카오 계정으로 로그인해서 브라우저로 발행", flush=True)
+            url = tistory.publish(title, html, images, analysis["tags"], visibility=args.visibility)
         except Exception as e:  # noqa: BLE001 - 요청 방식이 안 되면 브라우저로
             print(f"[발행] 요청 방식 실패({type(e).__name__}: {str(e)[:150]}), 브라우저로 다시 시도", flush=True)
             url = tistory.publish(title, html, images, analysis["tags"], visibility=args.visibility)
@@ -150,7 +162,7 @@ def main():
         sys.exit(4)  # runner.py 가 로그인 문제로 알아보는 코드
     print(f"[발행] {url}", flush=True)
     state.append({"code": code, "name": d.name, "date": render.today(), "url": url,
-                  "visibility": args.visibility})
+                  "visibility": args.visibility, "title": title})
     save_state(state)
 
 

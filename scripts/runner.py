@@ -33,12 +33,12 @@ KST = timezone(timedelta(hours=9))
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / ".state" / "posted.json"
 
-SLOTS = ["09:10", "09:50", "10:30", "11:10", "11:50", "12:30", "13:10", "13:50", "14:30", "15:10"]
+SLOTS = ["09:05", "09:30", "09:55", "10:20", "10:45", "11:10", "11:35", "12:00", "12:25", "12:50", "13:15", "13:40", "14:05", "14:30", "14:55"]  # 하루 15개, 25분 간격
 END = "21:00"           # 이 시각이 지나면 밀린 게 있어도 그날은 끝 (로그인 늦게 복구돼도 그날 몫 채움)
-MIN_GAP = 10            # 따라잡을 때 글 사이 최소 간격(분)
+MIN_GAP = 5             # 밀린 글을 따라잡을 때 글 사이 최소 간격(분)
 MAX_RUN = 5 * 60 + 30   # 이만큼 돌면 다음 실행기를 띄우고 종료(분)
 LOGIN_RETRY = 5         # 로그인 실패 시 이만큼 기다렸다가 새 실행기(새 서버·IP)로 재시도(분)
-LOGIN_RETRY_LONG = 15   # 여러 번 실패하면 이 간격으로
+LOGIN_RETRY_LONG = 10   # 여러 번 실패하면 이 간격으로
 MAX_FAILS = 3           # 하루에 이만큼 연속 실패하면 그날은 쉼
 KEEPALIVE = 10          # 이 간격(분)마다 브라우저로 티스토리 세션을 살려 둠
 
@@ -134,7 +134,21 @@ class Keeper:
         # 일반 요청으로 세션 유지 (일부 서버에서 브라우저 접속이 막혀 브라우저는 쓰지 않음)
         return session.keepalive(self.cookie)
 
+    def adopt_fresh(self):
+        """main.py 가 브라우저(카카오 재로그인 등)로 새 쿠키를 얻었으면 넘겨받는다."""
+        from ystock.tistory import FRESH_COOKIE
+        try:
+            fresh = FRESH_COOKIE.read_text().strip()
+        except (FileNotFoundError, OSError):
+            return
+        if fresh and session.important_changed(self.cookie, fresh):
+            self.cookie = fresh
+            os.environ["TISTORY_COOKIE"] = fresh
+            saved = session.save_secret(fresh)
+            log("브라우저 로그인으로 새 쿠키 확보 → " + ("시크릿에도 저장" if saved else "이 실행기 안에서 사용"))
+
     def tick(self, force: bool = False, first: bool = False):
+        self.adopt_fresh()
         if not force and time.monotonic() - self.last < KEEPALIVE * 60:
             return
         self.last = time.monotonic()

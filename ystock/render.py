@@ -72,6 +72,17 @@ def _fmt(v, f="{:,.0f}", suffix=""):
     return (f.format(v) + suffix) if v is not None else "-"
 
 
+def _extra_overview(d: StockData) -> list[str]:
+    out = []
+    per, pbr = d.infos.get("PER"), d.infos.get("PBR")
+    if per or pbr:
+        out.append(f"<b>PER / PBR: {escape(per or '-')} / {escape(pbr or '-')}</b>")
+    div = d.infos.get("배당수익률")
+    if div and div not in ("-", "N/A"):
+        out.append(f"<b>배당수익률: {escape(div)}</b>")
+    return out
+
+
 def _vs_market(d: StockData) -> list[str]:
     ix = d.extra.get("index")
     if not ix or ix.get("change_pct") is None:
@@ -88,7 +99,8 @@ def _recomm(mean: float | None) -> str:
     return f"{label} ({mean:.2f}/5)"
 
 
-def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = None) -> str:
+def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = None,
+         others: list[dict] | None = None) -> str:
     ind = d.extra.get("indicators") or {}
     n = escape(d.name)
     rank = f"({d.market} {d.market_cap_rank}위)" if d.market_cap_rank else f"({d.market})"
@@ -107,7 +119,7 @@ def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = No
         f"<b>현재가: {d.price:,}원 ({sign}{d.change:,}원, {sign}{d.change_pct:.2f}%)</b>",
         f"<b>시가총액: {escape(d.market_cap_text)}원{rank}</b>",
         f"<b>투자의견: {escape(ai['opinion'])}</b>",
-    ] + ([f"<b>기준: {_as_of(d)}</b>"] if _as_of(d) else []) + _vs_market(d))))
+    ] + _extra_overview(d) + ([f"<b>기준: {_as_of(d)}</b>"] if _as_of(d) else []) + _vs_market(d))))
     if "chart_200" in images:
         parts.append(_img("chart_200"))
     parts.append(P.format(f"<br /><b>{escape(ai['move_label'])}:</b> {escape(ai['move_reason'])}"))
@@ -307,6 +319,14 @@ def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = No
         parts.append(GAP)
 
     what = "이번 주 인기 주식" if d.extra.get("weekly") else "오늘의 핫이슈 주식"
+    if others:
+        label = "이번 주말 함께 본 종목" if d.extra.get("weekly") else "오늘 함께 분석한 종목"
+        parts.append(H3.format(label))
+        parts.append("<ul>" + "".join(
+            f'<li><a href="{escape(o["url"], quote=True)}">{escape(o.get("title") or o["name"] + " 분석")}</a></li>'
+            for o in others[::-1]) + "</ul>")
+        parts.append(GAP)
+
     parts.append(P.format(f"<br />{what} <b>{n}</b>에 대한 설명이었습니다."))
     parts.append(GAP)
     parts.append(P.format("<br /><b>매매에 관한 책임은 투자자 본인에게 있습니다.</b>"))

@@ -24,6 +24,20 @@ from playwright.sync_api import BrowserContext, Page, sync_playwright
 BLOG = os.environ.get("TISTORY_BLOG", "ystock77")
 BASE = f"https://{BLOG}.tistory.com"
 DEBUG_DIR = Path(os.environ.get("DEBUG_DIR", "debug"))
+# 브라우저(카카오 로그인 포함)로 얻은 최신 쿠키를 실행기(runner.py)에 넘기는 파일.
+# 잡 안의 임시 폴더에만 두고 저장소에는 절대 쓰지 않는다.
+FRESH_COOKIE = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "ystock_fresh_cookie.txt"
+
+
+def _save_fresh_cookie(ctx: BrowserContext):
+    try:
+        pairs = {c["name"]: c["value"] for c in ctx.cookies()
+                 if c.get("domain", "").lstrip(".").endswith("tistory.com") and c.get("value")}
+        if "TSSESSION" in pairs:
+            FRESH_COOKIE.write_text("; ".join(f"{k}={v}" for k, v in pairs.items()))
+            FRESH_COOKIE.chmod(0o600)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 class TistoryError(RuntimeError):
@@ -166,6 +180,7 @@ def publish(title: str, html: str, images: dict[str, Path], tags: list[str],
                 _shot(page, "not_logged_in")
                 raise LoginError(f"로그인 후에도 {BASE}/manage 에 들어가지 못했습니다. 블로그 주소/권한 확인 필요.")
             print("[로그인] 성공", flush=True)
+            _save_fresh_cookie(ctx)
 
             # 글쓰기 화면을 한 번 열어 둔다 (내부 요청에 필요한 세션 쿠키 확보)
             # '작성 중인 글이 있습니다' 같은 확인창은 취소
