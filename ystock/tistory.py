@@ -240,7 +240,26 @@ def _req_logged_in(s) -> bool:
                                      and loc.startswith(BASE))
 
 
+def _diagnose():
+    """쿠키 값은 출력하지 않고, 이름·개수와 응답 상태만 보여준다."""
+    from urllib.parse import urlparse
+
+    from .session import parse
+    raw = os.environ.get("TISTORY_COOKIE", "")
+    c = parse(raw)
+    print(f"[진단] 쿠키 길이 {len(raw)}자, 개수 {len(c)}, 줄바꿈 {'있음' if chr(10) in raw.strip() else '없음'}", flush=True)
+    print(f"[진단] 쿠키 이름: {', '.join(sorted(c))[:400]}", flush=True)
+    s = _req_session()
+    r = s.get(f"{BASE}/manage", allow_redirects=False, timeout=20)
+    loc = urlparse(r.headers.get("location", ""))
+    print(f"[진단] /manage 응답 {r.status_code} → {loc.netloc}{loc.path}", flush=True)
+
+
 def check_login_requests() -> bool:
+    try:
+        _diagnose()
+    except Exception as e:  # noqa: BLE001
+        print(f"[진단] 실패: {type(e).__name__}", flush=True)
     ok = bool(os.environ.get("TISTORY_COOKIE", "").strip()) and _req_logged_in(_req_session())
     print(f"[로그인 확인] {'정상' if ok else '실패 - 쿠키 만료 또는 로그아웃됨'}", flush=True)
     return ok
