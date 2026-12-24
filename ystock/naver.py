@@ -137,7 +137,8 @@ def _daily(code: str, count: int = 260):
     for d in re.findall(r'<item data="([^"]+)"', text):
         p = d.split("|")
         if len(p) >= 6 and p[4] not in ("", "0"):
-            rows.append((p[0], int(p[1]), int(p[2]), int(p[3]), int(p[4]), int(p[5])))
+            num = float if "." in "".join(p[1:5]) else int  # 지수는 소수점
+            rows.append((p[0], num(p[1]), num(p[2]), num(p[3]), num(p[4]), int(float(p[5]))))
     return rows
 
 

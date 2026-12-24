@@ -59,6 +59,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="발행하지 않고 out/ 에 미리보기만")
     ap.add_argument("--code", help="종목코드 지정 (생략 시 핫이슈 종목 자동 선택)")
+    ap.add_argument("--market", action="store_true", help="오늘의 증시 마감 시황 글")
     ap.add_argument("--weekly", action="store_true", help="주간 인기 종목 글 (주말엔 자동)")
     ap.add_argument("--daily", action="store_true", help="주말에도 일간 핫이슈 글로")
     ap.add_argument("--force", action="store_true", help="휴장일 확인을 건너뛰고 발행")
@@ -82,6 +83,8 @@ def main():
             print(f"[로그인 확인] 티스토리 접속 실패: {type(e).__name__}", flush=True)
             sys.exit(5)  # runner.py 가 '다른 서버(IP)로 다시' 로 알아보는 코드
 
+    if args.market:
+        return market_post(args)
     from ystock import weekly
     weekly_mode = args.weekly or (weekly.is_weekend() and not args.daily)
     state = load_state()
@@ -145,23 +148,68 @@ def main():
     if args.dry_run:
         return
 
-    from ystock import tistory  # Playwright는 실제 발행 때만 필요
+    url = publish_any(title, html, images, analysis["tags"], args.visibility)
+    print(f"[발행] {url}", flush=True)
+    state.append({"code": code, "name": d.name, "date": render.today(), "url": url,
+                  "visibility": args.visibility, "title": title})
+    save_state(state)
+
+
+def publish_any(title: str, html: str, images: dict, tags: list[str], visibility: str) -> str:
+    """요청 방식 → (쿠키 만료 + 카카오 계정 있음 / 요청 방식 오류) 브라우저 방식. 로그인 실패는 종료 코드 4."""
+    from ystock import tistory
     try:
         try:
-            url = tistory.publish_requests(title, html, images, analysis["tags"], visibility=args.visibility)
+            return tistory.publish_requests(title, html, images, tags, visibility=visibility)
         except tistory.LoginError:
             if not (os.environ.get("KAKAO_ID") and os.environ.get("KAKAO_PW")):
                 raise
             print("[발행] 쿠키 만료 → 카카오 계정으로 로그인해서 브라우저로 발행", flush=True)
-            url = tistory.publish(title, html, images, analysis["tags"], visibility=args.visibility)
-        except Exception as e:  # noqa: BLE001 - 요청 방식이 안 되면 브라우저로
+            return tistory.publish(title, html, images, tags, visibility=visibility)
+        except Exception as e:  # noqa: BLE001
             print(f"[발행] 요청 방식 실패({type(e).__name__}: {str(e)[:150]}), 브라우저로 다시 시도", flush=True)
-            url = tistory.publish(title, html, images, analysis["tags"], visibility=args.visibility)
+            return tistory.publish(title, html, images, tags, visibility=visibility)
     except tistory.LoginError as e:
         print(f"[로그인 실패] {e}", flush=True)
-        sys.exit(4)  # runner.py 가 로그인 문제로 알아보는 코드
+        sys.exit(4)
+
+
+def market_post(args):
+    from ystock import market
+    state = load_state()
+    if any(s_.get("code") == market.CODE and s_.get("date") == render.today() for s_ in state) and not args.force:
+        print("[시황] 오늘 시황 글은 이미 올렸습니다.")
+        return
+    m = market.collect()
+    last = m["index"]["KOSPI"]["daily"][-1][0] if m["index"]["KOSPI"]["daily"] else ""
+    if last != render.today().replace("-", "") and not (args.force or args.dry_run):
+        print(f"[시황] 오늘 장이 열리지 않았습니다 (마지막 거래일 {last}).")
+        sys.exit(3)
+    if ai.available():
+        a = market.analyze(m)
+    elif args.dry_run:
+        a = {"title_keyword": "", "summary": ["(미리보기)"], "comment": "(미리보기)", "flow": "(미리보기)",
+             "themes": "(미리보기)", "tomorrow": ["(미리보기)"], "tags": ["증시 마감", "코스피", "코스닥"]}
+    else:
+        sys.exit("AI 토큰이 없어 시황 글을 발행하지 않습니다.")
+    workdir = OUT / f"{render.today()}_market"
+    workdir.mkdir(parents=True, exist_ok=True)
+    images = {"thumb": market.thumbnail(m, a["title_keyword"], workdir / "thumb.png")}
+    ic = market.index_chart(m, workdir / "index.png")
+    if ic:
+        images["index"] = ic
+    posts = [s_ for s_ in state if s_.get("date") == render.today() and s_.get("code") != market.CODE
+             and s_.get("visibility") == "public" and s_.get("url", "").rstrip("/").split("/")[-1].isdigit()]
+    title = market.title(a["title_keyword"])
+    html = market.body(m, a, set(images), posts)
+    (workdir / "post.html").write_text(html)
+    (workdir / "preview.html").write_text(render.preview_page(title, html, images))
+    print(f"[미리보기] {workdir / 'preview.html'}", flush=True)
+    if args.dry_run:
+        return
+    url = publish_any(title, html, images, a["tags"], args.visibility)
     print(f"[발행] {url}", flush=True)
-    state.append({"code": code, "name": d.name, "date": render.today(), "url": url,
+    state.append({"code": market.CODE, "name": "증시 마감 시황", "date": render.today(), "url": url,
                   "visibility": args.visibility, "title": title})
     save_state(state)
 

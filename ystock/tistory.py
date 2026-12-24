@@ -262,7 +262,10 @@ def _diagnose():
     from .session import parse
     raw = os.environ.get("TISTORY_COOKIE", "")
     c = parse(raw)
-    print(f"[진단] 쿠키 길이 {len(raw)}자, 개수 {len(c)}, 줄바꿈 {'있음' if chr(10) in raw.strip() else '없음'}", flush=True)
+    import hashlib
+    fp = hashlib.sha256(raw.strip().encode()).hexdigest()[:8]  # 값이 바뀌었는지만 알 수 있는 지문 (값 복원 불가)
+    print(f"[진단] 쿠키 길이 {len(raw)}자, 개수 {len(c)}, 줄바꿈 {'있음' if chr(10) in raw.strip() else '없음'}, "
+          f"지문 {fp}", flush=True)
     print(f"[진단] 쿠키 이름: {', '.join(sorted(c))[:400]}", flush=True)
     s = _req_session()
     r = s.get(f"{BASE}/manage", allow_redirects=False, timeout=20)
@@ -331,6 +334,17 @@ def publish_requests(title: str, html: str, images: dict[str, Path], tags: list[
         (DEBUG_DIR / "publish_response.txt").write_text(f"{r.status_code}\n{r.text}")
         raise TistoryError(f"글 발행 실패 {r.status_code}: {r.text[:300]}")
     data = r.json() if r.text.strip().startswith("{") else {}
+    try:  # 티스토리가 응답으로 세션 쿠키를 갱신했으면 실행기에 넘긴다
+        from .session import important_changed, parse, to_str
+        merged = parse(os.environ.get("TISTORY_COOKIE", ""))
+        for ck in s.cookies:
+            if ck.domain.lstrip(".").endswith("tistory.com") and ck.value:
+                merged[ck.name] = ck.value
+        if important_changed(os.environ.get("TISTORY_COOKIE", ""), to_str(merged)):
+            FRESH_COOKIE.write_text(to_str(merged))
+            FRESH_COOKIE.chmod(0o600)
+    except Exception:  # noqa: BLE001
+        pass
     return data.get("entryUrl") or data.get("url") or BASE
 
 

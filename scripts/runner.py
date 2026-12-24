@@ -49,6 +49,7 @@ _HANDOFF = os.environ.get("HANDOFF_FROM", "")      # "이전 실행기 id[:같�
 HANDOFF_FROM = _HANDOFF.split(":")[0]               # 나를 띄운 이전 실행기 (기다리지 않음)
 LOGIN_TRIES = int(_HANDOFF.split(":")[1]) if ":" in _HANDOFF else 0
 CATCHUP_DATE = os.environ.get("CATCHUP_DATE", "")  # 이 날짜(KST)는 시간 상관없이 하루 몫을 바로 채움
+MARKET_POST = os.environ.get("MARKET_POST", "1") != "0"  # 평일 장 마감 시황 글 (끄려면 변수 MARKET_POST=0)
 CATCHUP_GAP = 3                                      # 그때 글 사이 간격(분)
 
 
@@ -90,7 +91,8 @@ def today_posts() -> list[dict]:
     except (json.JSONDecodeError, FileNotFoundError):
         items = []
     today = now().strftime("%Y-%m-%d")
-    return [e for e in items if e.get("date") == today and e.get("visibility") == "public"]
+    return [e for e in items if e.get("date") == today and e.get("visibility") == "public"
+            and e.get("code") != "MARKET"]
 
 
 def due_count(t: datetime) -> int:
@@ -214,6 +216,8 @@ def main():
     skip_day = ""      # 휴장일·연속 실패로 쉬는 날짜
     fails = 0
     recorded = ""      # 주간 후보 기록한 날짜
+    market_done = ""   # 시황 글 올린(또는 포기한) 날짜
+    market_tries = 0
     while True:
         if (time.monotonic() - started) / 60 > MAX_RUN:
             handoff("최대 실행 시간 도달")
@@ -228,6 +232,20 @@ def main():
         if t.weekday() < 5 and t.strftime("%H:%M") >= "15:40" and recorded != today:
             record_universe()
             recorded = today
+        # 평일 장 마감 뒤 '증시 마감 시황' 글 1개 (종목 글 15개와 별도). 종목 글이 밀려 있으면 그 뒤에.
+        if MARKET_POST and t.weekday() < 5 and market_done != today and t.strftime("%H:%M") >= "15:45" and \
+                (len(today_posts()) >= len(SLOTS) or t.strftime("%H:%M") >= "17:30") and skip_day != today:
+            log("증시 마감 시황 글 작성")
+            sh("git", "reset", "-q", "--hard", f"origin/{BRANCH}", check=False)
+            rc = subprocess.run([sys.executable, "main.py", "--check-login"], cwd=ROOT).returncode
+            if rc == 0:
+                rc = subprocess.run([sys.executable, "main.py", "--market"], cwd=ROOT).returncode
+            if rc == 0:
+                save_state()
+            if rc in (0, 3) or market_tries >= 2:
+                market_done = today
+            elif rc not in (4, 5):
+                market_tries += 1
         if skip_day == today or due == 0 or \
                 (t.strftime("%H:%M") > END and not catchup):
             time.sleep(60)

@@ -197,7 +197,14 @@ def analyze(d: StockData) -> dict:
     return _analyze_api(d)
 
 
-def _analyze_cli(d: StockData) -> dict:
+def run_json(system: str, schema: dict, text: str) -> dict:
+    """구독 토큰(CLI) 또는 API 키로 Claude를 한 번 불러 schema 에 맞는 JSON 을 받는다."""
+    if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        return _cli_json(system, schema, text)
+    return _api_json(system, schema, text)
+
+
+def _cli_json(system: str, schema: dict, text: str) -> dict:
     exe = shutil.which("claude")
     if not exe:
         raise RuntimeError("claude CLI가 없습니다 (npm i -g @anthropic-ai/claude-code)")
@@ -205,15 +212,15 @@ def _analyze_cli(d: StockData) -> dict:
         exe, "-p", "아래 데이터로 분석 결과를 작성해.",
         "--model", CLI_MODEL,
         "--tools", "",
-        "--system-prompt", SYSTEM,
-        "--json-schema", json.dumps(SCHEMA, ensure_ascii=False),
+        "--system-prompt", system,
+        "--json-schema", json.dumps(schema, ensure_ascii=False),
         "--output-format", "json",
         "--no-session-persistence",
         "--strict-mcp-config",
     ]
     last = ""
     for _ in range(2):
-        p = subprocess.run(cmd, input=_summarize(d), capture_output=True, text=True, timeout=300)
+        p = subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=300)
         last = (p.stdout or p.stderr)[-500:]
         try:
             res = json.loads(p.stdout)
@@ -229,11 +236,11 @@ def _analyze_cli(d: StockData) -> dict:
             except json.JSONDecodeError:
                 out = None
         if isinstance(out, dict):
-            return _clean(out)
+            return out
     raise RuntimeError(f"Claude Code 응답을 해석하지 못함: {last}")
 
 
-def _analyze_api(d: StockData) -> dict:
+def _api_json(system: str, schema: dict, text: str) -> dict:
     import anthropic
 
     client = anthropic.Anthropic()
@@ -242,16 +249,23 @@ def _analyze_api(d: StockData) -> dict:
         max_tokens=16000,
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
-        system=SYSTEM,
-        output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
-        messages=[{"role": "user", "content": _summarize(d)}],
+        system=system,
+        output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}},
+        messages=[{"role": "user", "content": text}],
     )
     if resp.stop_reason == "refusal":
         raise RuntimeError(f"Claude가 분석을 거절함: {resp.stop_details}")
     if resp.stop_reason == "max_tokens":
         raise RuntimeError("Claude 응답이 max_tokens에서 잘림")
-    text = next(b.text for b in resp.content if b.type == "text")
-    return _clean(json.loads(text))
+    return json.loads(next(b.text for b in resp.content if b.type == "text"))
+
+
+def _analyze_cli(d: StockData) -> dict:
+    return _clean(_cli_json(SYSTEM, SCHEMA, _summarize(d)))
+
+
+def _analyze_api(d: StockData) -> dict:
+    return _clean(_api_json(SYSTEM, SCHEMA, _summarize(d)))
 
 
 def placeholder(d: StockData) -> dict:
