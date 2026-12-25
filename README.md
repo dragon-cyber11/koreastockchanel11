@@ -85,3 +85,9 @@ python main.py --dry-run --code 005930
 - 실적은 그래프(`finance_chart`) + HTML 표로 넣는다. 중간 연도가 비면 '전년 대비'를 계산하지 않고, 자본잠식은 말로 적는다.
 - 본문 스타일은 인라인으로만 넣는다(`ystock/render.py`). PC 스킨과 티스토리 모바일(/m/)의 CSS 가 서로 다르기 때문.
 - 글꼴은 Pretendard(`assets/fonts`, SIL OFL 1.1).
+
+## 글 제목
+
+`ystock/titles.py`. 고정 문구(“HOT 이슈 종목 분석 및 의견(날짜)” 등)를 쓰지 않는다.
+글마다 제목 방식(이유·재료·가격·수급·실적·숫자·비교…)을 바꿔 가며 AI 후보 4개를 받고, 본문에 없는 숫자나
+과장 표현이 든 것을 뺀 뒤 최근 제목 20개와 가장 덜 비슷한 것을 쓴다. 쓴 방식은 `posted.json` 의 `title_style` 에 남는다.

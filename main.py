@@ -16,7 +16,7 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from ystock import ai, charts, naver, render
+from ystock import ai, charts, naver, render, titles
 
 ROOT = Path(__file__).parent
 STATE = ROOT / ".state" / "posted.json"
@@ -145,7 +145,12 @@ def main():
                                        render.today(), workdir / "thumb.png")
     prior = [s_ for s_ in state if s_.get("code") == code and s_.get("visibility") == "public"
              and s_.get("url", "").rstrip("/").split("/")[-1].isdigit()]
-    title = render.title(d, analysis.get("title_keyword", ""))
+    facts = "\n".join([f"{d.name} 현재가 {d.price:,}원 등락률 {d.change_pct:+.2f}%",
+                       f"이번 주 등락률 {d.extra['weekly']['change_pct']:+.2f}%" if weekly_mode else "",
+                       *analysis["summary"], analysis["move_reason"], analysis["outlook"], *analysis["points"],
+                       *analysis["risks"]])
+    title, style = titles.make("weekly" if weekly_mode else "stock", d.name, facts, state,
+                               analysis.get("title_keyword", ""), ai.available())
     others = [s_ for s_ in state if s_.get("date") == render.today() and s_.get("code") != code
               and s_.get("visibility") == "public"
               and s_.get("url", "").rstrip("/").split("/")[-1].isdigit()][-5:]
@@ -162,7 +167,7 @@ def main():
     url = publish_any(title, html, images, analysis["tags"], args.visibility)
     print(f"[발행] {url}", flush=True)
     state.append({"code": code, "name": d.name, "date": render.today(), "url": url,
-                  "visibility": args.visibility, "title": title})
+                  "visibility": args.visibility, "title": title, "title_style": style})
     save_state(state)
 
 
@@ -212,7 +217,9 @@ def theme_post(args):
               and s_.get("url", "").rstrip("/").split("/")[-1].isdigit()]
     posts = {s_["code"]: s_ for s_ in public}  # 같은 종목은 가장 최근 글
     others = [s_ for s_ in public if s_["date"] == render.today()][-5:]
-    title = tp.title(t, a["title_keyword"])
+    facts = "\n".join([f"{t['name']} 테마 5거래일 평균 {t['d5']:+.1f}%, 오른 종목 {t['up5']}개 / {len(t['stocks'])}개",
+                       *a["summary"], a["why"], a["outlook"], *a["risks"]])
+    title, style = titles.make("theme", t["name"], facts, state, a["title_keyword"], ai.available())
     html = tp.body(t, a, set(images), posts, others)
     (workdir / "post.html").write_text(html)
     (workdir / "preview.html").write_text(render.preview_page(title, html, images))
@@ -222,7 +229,7 @@ def theme_post(args):
     url = publish_any(title, html, images, a["tags"], args.visibility)
     print(f"[발행] {url}", flush=True)
     state.append({"code": tp.code_of(t), "name": f"{t['name']} 테마", "date": render.today(), "url": url,
-                  "visibility": args.visibility, "title": title})
+                  "visibility": args.visibility, "title": title, "title_style": style})
     save_state(state)
 
 
@@ -252,7 +259,12 @@ def market_post(args):
         images["index"] = ic
     posts = [s_ for s_ in state if s_.get("date") == render.today() and s_.get("code") != market.CODE
              and s_.get("visibility") == "public" and s_.get("url", "").rstrip("/").split("/")[-1].isdigit()]
-    title = market.title(a["title_keyword"])
+    now = datetime.now(render.KST)
+    ix = m["index"].values()
+    facts = "\n".join([*(f"{x['name']} {x['close']} ({x['pct']:+.2f}%), 상승 {x['rise']} 하락 {x['fall']}종목, "
+                         f"개인 {x['personal']:+,}억 외국인 {x['foreign']:+,}억 기관 {x['organ']:+,}억" for x in ix),
+                       *a["summary"], a["comment"], a["flow"], a["themes"], *a["tomorrow"]])
+    title, style = titles.make("market", f"{now.month}월 {now.day}일", facts, state, a["title_keyword"], ai.available())
     html = market.body(m, a, set(images), posts)
     (workdir / "post.html").write_text(html)
     (workdir / "preview.html").write_text(render.preview_page(title, html, images))
@@ -262,7 +274,7 @@ def market_post(args):
     url = publish_any(title, html, images, a["tags"], args.visibility)
     print(f"[발행] {url}", flush=True)
     state.append({"code": market.CODE, "name": "증시 마감 시황", "date": render.today(), "url": url,
-                  "visibility": args.visibility, "title": title})
+                  "visibility": args.visibility, "title": title, "title_style": style})
     save_state(state)
 
 

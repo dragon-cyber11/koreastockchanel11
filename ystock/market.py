@@ -198,16 +198,6 @@ def thumbnail(m: dict, keyword: str, path: Path) -> Path:
 
 # ---------------------------------------------------------------- 본문
 
-def title(keyword: str) -> str:
-    kw = f" {keyword} -" if keyword else ""
-    return f"오늘의 증시 마감 시황{kw} 코스피·코스닥 정리({today()})"
-
-
-def _pct(v: float) -> str:
-    color = "#e0352b" if v > 0 else "#1f5fd1" if v < 0 else "#333"
-    return f'<span style="color:{color};">{v:+.2f}%</span>'
-
-
 def body(m: dict, a: dict, images: set[str], posts: list[dict]) -> str:
     parts: list[str] = []
     add = parts.append

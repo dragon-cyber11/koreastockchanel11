@@ -196,13 +196,6 @@ def _img(key: str) -> str:
 
 # ---------------------------------------------------------------- 종목 글
 
-def title(d: StockData, keyword: str = "") -> str:
-    kw = f" {keyword} -" if keyword else ""
-    if d.extra.get("weekly"):
-        return f"{d.name}({d.code}){kw} 주간 인기 종목 분석 및 의견({today()})"
-    return f"{d.name}({d.code}){kw} HOT 이슈 종목 분석 및 의견({today()})"
-
-
 def _as_of(d: StockData) -> str:
     try:
         t = datetime.fromisoformat(d.traded_at).astimezone(KST)
