@@ -148,8 +148,12 @@ def bullets(items: list[str], raw: bool = False) -> str:
 
 
 def post_links(posts: list[dict]) -> str:
-    return bullets([f'<a href="{escape(o["url"], quote=True)}">{escape(o.get("title") or o["name"] + " 분석")}</a>'
-                    for o in posts], raw=True)
+    """다른 글 링크 목록. 스킨이 링크를 inline-block 으로 만들어 ul 을 쓰면 점이 아랫줄에 붙으므로 줄 단위 블록으로."""
+    rows = "".join(
+        f'<a href="{escape(o["url"], quote=True)}" style="display:block;padding:11px 4px;border-bottom:1px solid #f0f2f7;'
+        f'font-size:15.5px;line-height:1.55;color:{INK};text-decoration:none;word-break:keep-all;">'
+        f'<span style="color:{ACCENT};">›</span>&nbsp; {escape(o.get("title") or o["name"] + " 분석")}</a>' for o in posts)
+    return f'<div style="margin:0 0 16px;border-top:1px solid {LINE};">{rows}</div>'
 
 
 def faq_list(items: list[dict]) -> str:
