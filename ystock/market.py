@@ -72,7 +72,7 @@ def collect() -> dict:
     pick = lambda t: {"name": t["name"], "pct": _num(t["changeRate"]) or 0.0,  # noqa: E731
                       "rise": t.get("riseCount", 0), "fall": t.get("fallCount", 0)}
     try:
-        news = [{"title": unescape(n["tit"]), "office": n.get("ohnm", ""), "summary": n.get("subcontent", "")[:120],
+        news = [{"title": unescape(n["tit"]), "office": n.get("ohnm", ""), "body": unescape(n.get("subcontent", ""))[:200],
                  "url": f"https://n.news.naver.com/mnews/article/{n['oid']}/{n['aid']}"}
                 for n in _json(f"{M_API}/news/list", category="mainnews", page=1, pageSize=6)]
     except Exception:  # noqa: BLE001
@@ -92,10 +92,11 @@ SCHEMA = {
         "comment": {"type": "string"},
         "flow": {"type": "string"},
         "themes": {"type": "string"},
+        "news": ai.NEWS_FIELD,
         "tomorrow": {"type": "array", "items": {"type": "string"}},
         "tags": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["title_keyword", "summary", "comment", "flow", "themes", "tomorrow", "tags"],
+    "required": ["title_keyword", "summary", "comment", "flow", "themes", "news", "tomorrow", "tags"],
     "additionalProperties": False,
 }
 
@@ -109,7 +110,8 @@ SYSTEM = """너는 한국 주식 블로그 '주식투자 비법노트_Y스탁'�
 - themes: 강세/약세 테마와 상승률 상위 종목의 공통점 3~4문장.
 - tomorrow: 내일 체크할 포인트 3개 (데이터 근거).
 - tags: 블로그 태그 6~8개 (증시 마감, 코스피, 코스닥, 강세 테마명 등).
-- '~습니다'체."""
+- '~습니다'체.
+""" + ai.NEWS_RULE
 
 
 def _summarize(m: dict) -> str:
@@ -124,7 +126,8 @@ def _summarize(m: dict) -> str:
     lines.append("하락률 상위: " + ", ".join(f"{x['name']} {x['pct']:+.1f}%" for x in m["down"]))
     lines.append("강세 테마: " + ", ".join(f"{t['name']} {t['pct']:+.2f}%" for t in m["hot_themes"]))
     lines.append("약세 테마: " + ", ".join(f"{t['name']} {t['pct']:+.2f}%" for t in m["cold_themes"]))
-    lines.append("주요 뉴스:\n" + "\n".join(f"- {n['title']} ({n['office']}): {n['summary']}" for n in m["news"]))
+    lines.append("주요 뉴스:\n" + "\n".join(
+        f"[{i}] {n['title']} ({n['office']}): {n['body']}" for i, n in enumerate(m["news"], 1)))
     return f"날짜 {today()}\n" + "\n".join(lines)
 
 
@@ -133,6 +136,7 @@ def analyze(m: dict) -> dict:
     for k in ("summary", "tomorrow", "tags"):
         out[k] = [str(x).strip() for x in out.get(k, []) if str(x).strip()][:8]
     out["title_keyword"] = str(out.get("title_keyword", "")).strip()[:25]
+    out["news"] = ai.news_notes(out, m["news"])
     return out
 
 
@@ -247,7 +251,7 @@ def body(m: dict, a: dict, images: set[str], posts: list[dict]) -> str:
         add(post_links(posts))
     if m["news"]:
         add(H3.format("오늘의 주요 증시 뉴스"))
-        add(news_list(m["news"][:5]))
+        add(news_list(m["news"], a.get("news")))
     if a.get("tomorrow"):
         add(H3.format("내일 체크 포인트"))
         add(bullets(a["tomorrow"]))

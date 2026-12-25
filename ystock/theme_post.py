@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import re
-from concurrent.futures import ThreadPoolExecutor
-from html import escape, unescape
+from html import escape
 from pathlib import Path
 
 from matplotlib.lines import Line2D
@@ -26,24 +24,8 @@ def _day(d8: str) -> str:
     return f"{int(d8[4:6])}월 {int(d8[6:])}일"
 
 
-def _company(code: str) -> str:
-    """네이버 기업개요(회사가 하는 일). 못 받으면 빈 문자열."""
-    import requests
-    try:
-        h = requests.get("https://navercomp.wisereport.co.kr/v2/company/c1010001.aspx", params={"cmp_cd": code},
-                         headers={"User-Agent": "Mozilla/5.0"}, timeout=10).text
-    except requests.RequestException:
-        return ""
-    m = re.search(r'class="cmp_comment.*?</(?:ul|table|div)>', h, re.S)
-    text = re.sub(r"<[^>]+>", " ", m.group(0).partition(">")[2]) if m else ""
-    return re.sub(r"\s+", " ", unescape(text)).strip()[:450]
-
-
 def enrich(t: dict) -> dict:
-    """뉴스(거래대금 상위 5종목), 회사 소개(상위 8종목), 비교용 코스닥·코스피 흐름을 붙인다."""
-    with ThreadPoolExecutor(4) as ex:
-        for s, text in zip(t["stocks"][:8], ex.map(lambda s: _company(s["code"]), t["stocks"][:8])):
-            s["company"] = text
+    """뉴스(거래대금 상위 5종목)와 비교용 코스닥·코스피 흐름을 붙인다."""
     news, seen = [], set()
     for s in t["stocks"][:5]:
         try:
@@ -84,6 +66,7 @@ SCHEMA = {
             "properties": {"term": {"type": "string"}, "desc": {"type": "string"}},
             "required": ["term", "desc"], "additionalProperties": False}},
         "why": {"type": "string"},
+        "news": ai.NEWS_FIELD,
         "stocks": {"type": "array", "items": {
             "type": "object",
             "properties": {"name": {"type": "string"}, "role": {"type": "string"}},
@@ -97,12 +80,12 @@ SCHEMA = {
             "required": ["q", "a"], "additionalProperties": False}},
         "tags": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["title_keyword", "summary", "overview", "fields", "drivers", "terms", "why", "stocks", "outlook", "risks", "checklist", "faq", "tags"],
+    "required": ["title_keyword", "summary", "overview", "fields", "drivers", "terms", "why", "news", "stocks", "outlook", "risks", "checklist", "faq", "tags"],
     "additionalProperties": False,
 }
 
 SYSTEM = """너는 한국 주식 블로그 '주식투자 비법노트_Y스탁'에 휴장일용 '최근 강세 테마 분석' 글을 쓰는 애널리스트다.
-주어진 데이터(테마 설명, 종목별 수익률·거래대금·편입 사유·회사 소개, 뉴스)를 근거로 쓴다.
+주어진 데이터(테마 설명, 종목별 수익률·거래대금·편입 사유, 뉴스)를 근거로 쓴다.
 - 데이터에 없는 사실·수치·정책·계약은 지어내지 않는다. 단 overview 와 terms 에서는 그 산업의 원리나 용어의 뜻처럼
   널리 알려진 상식을 풀어 설명해도 된다. 이때도 데이터에 없는 숫자, 연도, 시장 규모, 특정 회사 이야기는 쓰지 않는다. 뉴스로 상승 이유가 확인되지 않으면 그렇다고 솔직히 쓴다.
 - 테마 설명과 편입 사유는 문장을 그대로 옮기지 말고 반드시 자기 말로 짧게 풀어 쓴다.
@@ -120,13 +103,14 @@ SYSTEM = """너는 한국 주식 블로그 '주식투자 비법노트_Y스탁'�
 - drivers: 이 테마 주가가 움직이는 계기 3개. 각 한두 문장. '~ 소식이 나오면'처럼 어떤 일이 왜 영향을 주는지 쓴다.
 - terms: 이 테마 뉴스를 읽을 때 알아야 할 용어 3~4개와 한 문장 뜻풀이. 회사 이름은 용어로 넣지 않는다.
 - why: 최근 흐름과 그 배경 5~7문장. 일부 종목 쏠림인지 테마 전반의 상승인지(오른 종목 수)도 짚는다.
-- stocks: 주어진 '설명할 종목' 각각이 이 테마에서 하는 역할을 두 문장씩 (회사가 본래 하는 일 한 문장,
-  이 테마와 이어지는 점 한 문장). name 은 주어진 이름 그대로.
+- stocks: 주어진 '설명할 종목' 각각이 이 테마에서 하는 역할을 한두 문장씩 (회사가 하는 일과 이 테마와
+  이어지는 점. 편입 사유에 없는 내용은 쓰지 않는다). name 은 주어진 이름 그대로.
 - outlook: 연휴 뒤 관점 4~6문장. risks 2~3개, checklist 3개.
 - faq: 검색할 만한 질문 3개와 답 2~3문장 (예: 'OO 관련주는?', 'OO 대장주는?'). 대장주는 데이터의
   '최근 5거래일 거래대금 1위'를 근거로 말하고 기준을 밝힌다.
 - tags: 6~8개 (테마명, OO 관련주, 주요 종목명).
-- '~습니다'체."""
+- '~습니다'체.
+""" + ai.NEWS_RULE
 
 
 def _summarize(t: dict) -> str:
@@ -135,10 +119,10 @@ def _summarize(t: dict) -> str:
     rows = "\n".join(
         f"- {s['name']}: 1일 {p(s['d1'])}, 5일 {p(s['d5'])}, 20일 {p(s['d20'])}, 5일 거래대금 {s['value5']:,.0f}억"
         for s in t["stocks"][:20])
-    roles = "\n".join(f"- {s['name']}: {s['reason'] or '(편입 사유 없음)'}"
-                      + (f" / 회사 소개: {s['company']}" if s.get("company") else "") for s in t["stocks"][:8])
+    roles = "\n".join(f"- {s['name']}: {s['reason'] or '(편입 사유 없음)'}" for s in t["stocks"][:8])
     more = "\n".join(f"- {s['name']}: {s['reason']}" for s in t["stocks"][8:20] if s["reason"]) or "(없음)"
-    news = "\n".join(f"- [{n['datetime']}] ({n['stock']}) {n['title']}: {n['body']}" for n in t["news"]) or "(없음)"
+    news = "\n".join(f"[{i}] ({n['datetime']}, {n['stock']}) {n['title']}: {n['body']}"
+                     for i, n in enumerate(t["news"], 1)) or "(없음)"
     bench = ", ".join(f"{k} 5일 {p((r[-1][4] / r[-6][4] - 1) * 100)}" for k, r in t["bench"].items() if len(r) > 6)
     return f"""테마: {t['name']} (최근 5거래일 평균 수익률 기준 전체 테마 중 {t['rank']}위)
 마지막 거래일: {t['last_day']}
@@ -169,6 +153,7 @@ def analyze(t: dict) -> dict:
     for k in ("summary", "overview", "drivers", "risks", "checklist", "tags"):
         out[k] = [str(x).strip() for x in out.get(k, []) if str(x).strip()][:8]
     out["title_keyword"] = str(out.get("title_keyword", "")).strip()[:25]
+    out["news"] = ai.news_notes(out, t["news"])
     return out
 
 
@@ -359,7 +344,7 @@ def body(t: dict, a: dict, images: set[str], posts: dict[str, dict], others: lis
 
     if t["news"]:
         add(H3.format(f"{n} 관련 뉴스"))
-        add(news_list(t["news"][:4]))
+        add(news_list(t["news"], a.get("news"), 2))
 
     add(H3.format(f"{n} 테마 전망"))
     add(P.format(escape(a["outlook"])))

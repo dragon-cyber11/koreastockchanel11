@@ -10,14 +10,27 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
+from difflib import SequenceMatcher
 
 from .naver import StockData
 
 # 구독 방식(CLI)은 별칭, API 방식은 정식 모델 ID
 CLI_MODEL = os.environ.get("CLAUDE_MODEL", "sonnet")
 API_MODEL = os.environ.get("CLAUDE_API_MODEL", "claude-sonnet-5-5")
+
+# 글 안에 넣는 뉴스 설명 (종목·테마·시황 글 공통)
+NEWS_FIELD = {"type": "array", "items": {
+    "type": "object",
+    "properties": {"no": {"type": "integer"}, "note": {"type": "string"}},
+    "required": ["no", "note"], "additionalProperties": False}}
+NEWS_RULE = """- news: 번호가 붙은 뉴스 중 이 글과 관련 있는 것 2~4개를 중요한 순서로 골라 no(번호)와 note 를 쓴다.
+  note 는 2~3문장(80~170자). 먼저 무슨 소식인지 자기 말로 풀어 쓰고, 이어서 주가·수급·실적 같은 주어진 숫자와 어떻게
+  이어지는지, 또는 무엇을 더 확인해야 하는지 쓴다. 기사 문장을 그대로 옮기지 않는다. 뉴스 글은 앞부분만 주어지므로
+  적혀 있지 않은 내용을 짐작해 채우지 않는다. '이번 자료로는', '주어진 데이터' 같은 작업용 말도 쓰지 않는다.
+  봉사활동·시상식처럼 주가와 관계없는 소식이나 광고성 기사는 고르지 않는다."""
 
 OPINIONS = ["적극 매수", "매수", "중립", "매도", "적극 매도", "판단 보류"]
 
@@ -42,8 +55,9 @@ SCHEMA = {
             "type": "object",
             "properties": {"q": {"type": "string"}, "a": {"type": "string"}},
             "required": ["q", "a"], "additionalProperties": False}},
+        "news": NEWS_FIELD,
     },
-    "required": ["move_label", "move_reason", "outlook", "opinion", "score", "score_reason", "tags",
+    "required": ["news", "move_label", "move_reason", "outlook", "opinion", "score", "score_reason", "tags",
                  "title_keyword", "summary", "points", "risks", "scenario_up", "scenario_down",
                  "checklist", "faq"],
     "additionalProperties": False,
@@ -83,7 +97,8 @@ SYSTEM = """너는 한국 주식 블로그 '주식투자 비법노트_Y스탁'�
 - faq: 검색하는 사람이 궁금해할 질문 3개와 답(2~3문장). 예: 'OO 주가 왜 올랐나요?',
   'OO 앞으로 전망은?', 'OO 관련주는?'. 답은 본문 내용과 일치해야 하고 매수 권유처럼 쓰지 않는다.
 - tags: 블로그 태그 5~8개 (종목명, 업종, 핵심 재료 키워드).
-- 문장은 '~습니다'체로, 블로그 독자가 읽기 쉽게 쓴다."""
+- 문장은 '~습니다'체로, 블로그 독자가 읽기 쉽게 쓴다.
+""" + NEWS_RULE
 
 
 def _summarize(d: StockData) -> str:
@@ -106,7 +121,8 @@ def _summarize(d: StockData) -> str:
         lines += [f"{title} | " + " | ".join(v) for title, v in t["rows"]]
         return "\n".join(lines)
 
-    news = "\n".join(f"- [{n['datetime']}] {n['title']} ({n['office']}): {n['body']}" for n in d.news) or "(없음)"
+    news = "\n".join(f"[{i}] ({n['datetime']}) {n['title']} ({n['office']}): {n['body']}"
+                     for i, n in enumerate(d.news, 1)) or "(없음)"
     mnews = "\n".join(f"- [{n['datetime']}] {n['title']}" for n in d.extra.get("market_news", [])) or "(없음)"
     disc = "\n".join(f"- {x['date']} {x['title']} (제출: {x['filer']})" for x in d.disclosures) or "(없음 또는 미조회)"
     deal = "\n".join(f"- {x['date']} 외국인 {x['foreign']:+,}주, 기관 {x['organ']:+,}주, 개인 {x['individual']:+,}주 "
@@ -174,6 +190,22 @@ def _summarize(d: StockData) -> str:
 
 def available() -> bool:
     return bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY"))
+
+
+def news_notes(out: dict, items: list[dict], key: str = "body") -> list[dict]:
+    """AI 가 고른 뉴스에 설명(note)을 붙여 돌려준다. 기사 문장을 그대로 옮긴 설명은 버린다."""
+    picked, used = [], set()
+    for x in out.get("news") or []:
+        i, note = x.get("no", 0) - 1, re.sub(r"\s+", " ", str(x.get("note", ""))).strip()
+        if not (0 <= i < len(items)) or i in used or len(note) < 20:
+            continue
+        src = re.sub(r"\s+", " ", items[i].get(key) or "")
+        if SequenceMatcher(None, note, src, autojunk=False).find_longest_match().size >= 30:
+            print(f"[뉴스] {i + 1}번 설명이 기사 문장과 같아 뺌", flush=True)
+            continue
+        used.add(i)
+        picked.append({**items[i], "note": note})
+    return picked[:4]
 
 
 def _clean(out: dict) -> dict:
@@ -262,11 +294,13 @@ def _api_json(system: str, schema: dict, text: str) -> dict:
 
 
 def _analyze_cli(d: StockData) -> dict:
-    return _clean(_cli_json(SYSTEM, SCHEMA, _summarize(d)))
+    out = _cli_json(SYSTEM, SCHEMA, _summarize(d))
+    return {**_clean(out), "news": news_notes(out, d.news)}
 
 
 def _analyze_api(d: StockData) -> dict:
-    return _clean(_api_json(SYSTEM, SCHEMA, _summarize(d)))
+    out = _api_json(SYSTEM, SCHEMA, _summarize(d))
+    return {**_clean(out), "news": news_notes(out, d.news)}
 
 
 def placeholder(d: StockData) -> dict:

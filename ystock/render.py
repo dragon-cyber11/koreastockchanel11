@@ -126,18 +126,24 @@ def range_bar(lo: float, hi: float, cur: float, pos: float) -> str:
             f'<span>최고 {hi:,.0f}원</span></div></div>')
 
 
-def news_list(items: list[dict]) -> str:
+def news_list(items: list[dict], noted: list[dict] | None = None, fill: int = 3) -> str:
+    """뉴스 카드. 설명(note)이 있는 뉴스를 글 안에서 읽게 하고, 원문은 작은 링크로 둔다.
+    설명 있는 뉴스가 fill 개보다 적을 때만 제목만 있는 카드로 채운다."""
+    noted = noted or []
+    seen = {x["url"] for x in noted}
     out = []
-    for x in items:
+    for x in noted + [x for x in items if x["url"] not in seen][:max(0, fill - len(noted))]:
         dt = re.sub(r"\D", "", str(x.get("datetime") or ""))
         meta = " · ".join(t for t in (escape(x.get("stock") or ""), escape(x.get("office") or ""),
                                       f"{int(dt[4:6])}월 {int(dt[6:8])}일" if len(dt) >= 8 else "") if t)
-        out.append(f'<a href="{escape(x["url"], quote=True)}" target="_blank" rel="noopener" style="display:block;'
-                   f'margin:0 0 8px;padding:12px 15px;border:1px solid {LINE};border-radius:10px;text-decoration:none;'
-                   f'color:{INK};"><span style="display:block;font-size:15.5px;line-height:1.5;font-weight:600;color:{INK};'
-                   f'word-break:keep-all;">{escape(x["title"])}</span>'
-                   + (f'<span style="display:block;margin-top:2px;font-size:13px;color:{MUTED};">{meta}</span>' if meta else "")
-                   + "</a>")
+        note = (f'<div style="margin-top:7px;font-size:15.5px;line-height:1.75;color:{INK};word-break:keep-all;">'
+                f'{escape(x["note"])}</div>' if x.get("note") else "")
+        out.append(f'<div style="margin:0 0 10px;padding:14px 16px;border:1px solid {LINE};border-radius:10px;">'
+                   f'<div style="font-size:16px;line-height:1.5;font-weight:700;color:{INK};word-break:keep-all;">'
+                   f'{escape(x["title"])}</div>{note}'
+                   f'<div style="margin-top:8px;font-size:13px;color:{MUTED};">{meta}{" &nbsp;·&nbsp; " if meta else ""}'
+                   f'<a href="{escape(x["url"], quote=True)}" target="_blank" rel="noopener nofollow" '
+                   f'style="color:{MUTED};text-decoration:underline;">원문 보기</a></div></div>')
     return f'<div style="margin:0 0 14px;">{"".join(out)}</div>'
 
 
@@ -433,7 +439,7 @@ def body(d: StockData, ai: dict, images: set[str], prior: list[dict] | None = No
 
     if d.news:
         add(H3.format(f"{n} 관련 뉴스"))
-        add(news_list(d.news[:4]))
+        add(news_list(d.news, ai.get("news")))
 
     if d.disclosures:
         add(H3.format(f"{n} 최근 공시"))
