@@ -80,23 +80,32 @@ BANNED = re.compile(r"분석 및|총정리|완벽|집중 분석|점검|핫이슈
                     r"역대급|[!#\[\]{}|<>★☆]|\s[-–—]\s|\d{4}-\d{2}-\d{2}")
 _U = "조|천억|백억|억|천만|백만|만|천"
 _N = r"\d[\d,]*(?:\.\d+)?"
-_NUM = re.compile(rf"({_N})\s*({_U})?(?:\s*({_N})\s*({_U})?(?=\s*(?:원|주|억|만)))?\s*(분기|월|일|가지|곳)?")
+_NUM = re.compile(rf"({_N})\s*({_U})?(?:\s*({_N})\s*({_U})|\s*({_N})(?=\s*(?:원|주)))?\s*(분기|월|일|가지|곳)?")
 _UNIT = {"조": 1e12, "천억": 1e11, "백억": 1e10, "천만": 1e7, "백만": 1e6, "억": 1e8, "만": 1e4, "천": 1e3, None: 1.0}
 
 
+def _step(num: str, unit: str | None) -> float:
+    """숫자가 말하는 가장 작은 자리. '8.3' → 0.1, '5200억' → 100억."""
+    whole, _, frac = num.replace(",", "").partition(".")
+    if frac:
+        return _UNIT[unit] / 10 ** len(frac)
+    zeros = len(whole) - len(whole.rstrip("0")) if len(whole) >= 4 else 0
+    return _UNIT[unit] * 10 ** max(0, min(zeros, len(whole) - 2))
+
+
 def _numbers(text: str) -> list[tuple[float, float, str | None]]:
-    """(값, 마지막 자리 단위, 뒤에 붙은 말). '18만3900원' → 183900, '1조 6천억' → 1.6조."""
+    """(값, 가장 작은 자리, 뒤에 붙은 말). '18만3900원' → 183900, '1조 6천억' → 1.6조."""
     out = []
     for m in _NUM.finditer(text):
-        n1, u1, n2, u2, tail = m.groups()
-        if n2 and not u1:  # '5일 20만주'처럼 따로인 숫자
-            n2 = None
-            tail = re.match(r"\s*(분기|월|일|가지|곳)?", text[m.end(1):]).group(1)
-        step = _UNIT[u1] / 10 ** len(n1.partition(".")[2])
-        v = float(n1.replace(",", "")) * _UNIT[u1]
-        if n2:
-            low = _UNIT[u2]
-            v, step = v + float(n2.replace(",", "")) * low, low / 10 ** len(n2.partition(".")[2])
+        n1, u1, n2, u2, n3, tail = m.groups()
+        v, step, low = float(n1.replace(",", "")) * _UNIT[u1], _step(n1, u1), n2 or n3
+        if low:
+            w = float(low.replace(",", "")) * _UNIT[u2]
+            if u1 and w < _UNIT[u1]:
+                v, step = v + w, _step(low, u2)
+            else:  # '5일 20만주'처럼 따로인 숫자
+                out.append((w, _step(low, u2), tail))
+                tail = None
         out.append((v, step, tail))
     return out
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from html import escape
+import re
+from concurrent.futures import ThreadPoolExecutor
+from html import escape, unescape
 from pathlib import Path
 
 from matplotlib.lines import Line2D
@@ -24,10 +26,26 @@ def _day(d8: str) -> str:
     return f"{int(d8[4:6])}월 {int(d8[6:])}일"
 
 
+def _company(code: str) -> str:
+    """네이버 기업개요(회사가 하는 일). 못 받으면 빈 문자열."""
+    import requests
+    try:
+        h = requests.get("https://navercomp.wisereport.co.kr/v2/company/c1010001.aspx", params={"cmp_cd": code},
+                         headers={"User-Agent": "Mozilla/5.0"}, timeout=10).text
+    except requests.RequestException:
+        return ""
+    m = re.search(r'class="cmp_comment.*?</(?:ul|table|div)>', h, re.S)
+    text = re.sub(r"<[^>]+>", " ", m.group(0).partition(">")[2]) if m else ""
+    return re.sub(r"\s+", " ", unescape(text)).strip()[:450]
+
+
 def enrich(t: dict) -> dict:
-    """뉴스(거래대금 상위 3종목)와 비교용 코스닥·코스피 흐름을 붙인다."""
+    """뉴스(거래대금 상위 5종목), 회사 소개(상위 8종목), 비교용 코스닥·코스피 흐름을 붙인다."""
+    with ThreadPoolExecutor(4) as ex:
+        for s, text in zip(t["stocks"][:8], ex.map(lambda s: _company(s["code"]), t["stocks"][:8])):
+            s["company"] = text
     news, seen = [], set()
-    for s in t["stocks"][:3]:
+    for s in t["stocks"][:5]:
         try:
             for n in _news(s["code"], 8):
                 if s["name"] in n["title"] and n["title"] not in seen:
@@ -54,7 +72,17 @@ SCHEMA = {
     "properties": {
         "title_keyword": {"type": "string"},
         "summary": {"type": "array", "items": {"type": "string"}},
-        "what": {"type": "string"},
+        "overview": {"type": "array", "items": {"type": "string"}},
+        "fields": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "desc": {"type": "string"},
+                           "stocks": {"type": "array", "items": {"type": "string"}}},
+            "required": ["name", "desc", "stocks"], "additionalProperties": False}},
+        "drivers": {"type": "array", "items": {"type": "string"}},
+        "terms": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"term": {"type": "string"}, "desc": {"type": "string"}},
+            "required": ["term", "desc"], "additionalProperties": False}},
         "why": {"type": "string"},
         "stocks": {"type": "array", "items": {
             "type": "object",
@@ -69,23 +97,32 @@ SCHEMA = {
             "required": ["q", "a"], "additionalProperties": False}},
         "tags": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["title_keyword", "summary", "what", "why", "stocks", "outlook", "risks", "checklist", "faq", "tags"],
+    "required": ["title_keyword", "summary", "overview", "fields", "drivers", "terms", "why", "stocks", "outlook", "risks", "checklist", "faq", "tags"],
     "additionalProperties": False,
 }
 
 SYSTEM = """너는 한국 주식 블로그 '주식투자 비법노트_Y스탁'에 휴장일용 '최근 강세 테마 분석' 글을 쓰는 애널리스트다.
-주어진 데이터(테마 설명, 종목별 수익률·거래대금·편입 사유, 뉴스)만 근거로 쓴다.
-- 데이터에 없는 사실·수치·정책은 지어내지 않는다. 뉴스로 상승 이유가 확인되지 않으면 그렇다고 솔직히 쓴다.
+주어진 데이터(테마 설명, 종목별 수익률·거래대금·편입 사유·회사 소개, 뉴스)를 근거로 쓴다.
+- 데이터에 없는 사실·수치·정책·계약은 지어내지 않는다. 단 overview 와 terms 에서는 그 산업의 원리나 용어의 뜻처럼
+  널리 알려진 상식을 풀어 설명해도 된다. 이때도 데이터에 없는 숫자, 연도, 시장 규모, 특정 회사 이야기는 쓰지 않는다. 뉴스로 상승 이유가 확인되지 않으면 그렇다고 솔직히 쓴다.
 - 테마 설명과 편입 사유는 문장을 그대로 옮기지 말고 반드시 자기 말로 짧게 풀어 쓴다.
 - 장은 쉬는 날이다. '오늘 올랐다'가 아니라 '최근 5거래일', '마지막 거래일(날짜)' 기준으로 쓴다.
 - 확정적 표현(무조건, 확실히)과 매수·매도 권유 금지. '제공된 데이터/뉴스' 같은 작업용 표현은 쓰지 않는다
   (대신 '최근 보도에서는' 등).
 - title_keyword: 제목에 넣을 구절 15자 이내 (테마 이름은 빼고). '점검', '동반 상승', '분석' 같은 틀에 박힌 말은 쓰지 않는다.
-- summary: 핵심 요약 3줄, 각 40자 안팎, 숫자 포함.
-- what: 이 테마가 무엇인지 초보자도 알게 3~4문장.
-- why: 최근 흐름과 그 배경 4~6문장. 일부 종목 쏠림인지 테마 전반의 상승인지(오른 종목 수)도 짚는다.
-- stocks: 주어진 '설명할 종목' 각각이 이 테마에서 하는 역할을 한 문장씩. name 은 주어진 이름 그대로.
-- outlook: 연휴 뒤 관점 3~5문장. risks 2~3개, checklist 3개.
+- summary: 핵심 요약 5줄, 각 35~55자. 순서대로 ① 이 테마가 무엇인지 ② 최근 5거래일 흐름과 시장 비교
+  ③ 이끈 종목과 거래대금 ④ 확인된 배경(없으면 없다고) ⑤ 걸리는 점이나 연휴 뒤 볼 것. 번호는 붙이지 않는다.
+- overview: 테마 개요 3개 문단. 각 3~5문장(150~260자), 주식 초보자에게 말하듯 쉽게.
+  1문단 이 테마가 무엇이고 어디에 쓰이는지, 2문단 사업이 어떻게 이뤄지고 회사들이 어디서 돈을 버는지,
+  3문단 주식시장에서 왜 한 테마로 묶이며 종목마다 무엇이 다른지. 문단끼리, 그리고 why 와 같은 말을 되풀이하지 않는다.
+- fields: 관련 종목을 하는 일에 따라 2~4개 분야로 나눈다. name 은 분야 이름(12자 이내), desc 는 그 분야가 하는 일 한 문장,
+  stocks 는 그 분야 종목 이름(주어진 이름 그대로, 한 종목은 한 분야에만). 편입 사유로 분야를 알 수 없는 종목은 뺀다.
+- drivers: 이 테마 주가가 움직이는 계기 3개. 각 한두 문장. '~ 소식이 나오면'처럼 어떤 일이 왜 영향을 주는지 쓴다.
+- terms: 이 테마 뉴스를 읽을 때 알아야 할 용어 3~4개와 한 문장 뜻풀이. 회사 이름은 용어로 넣지 않는다.
+- why: 최근 흐름과 그 배경 5~7문장. 일부 종목 쏠림인지 테마 전반의 상승인지(오른 종목 수)도 짚는다.
+- stocks: 주어진 '설명할 종목' 각각이 이 테마에서 하는 역할을 두 문장씩 (회사가 본래 하는 일 한 문장,
+  이 테마와 이어지는 점 한 문장). name 은 주어진 이름 그대로.
+- outlook: 연휴 뒤 관점 4~6문장. risks 2~3개, checklist 3개.
 - faq: 검색할 만한 질문 3개와 답 2~3문장 (예: 'OO 관련주는?', 'OO 대장주는?'). 대장주는 데이터의
   '최근 5거래일 거래대금 1위'를 근거로 말하고 기준을 밝힌다.
 - tags: 6~8개 (테마명, OO 관련주, 주요 종목명).
@@ -98,7 +135,9 @@ def _summarize(t: dict) -> str:
     rows = "\n".join(
         f"- {s['name']}: 1일 {p(s['d1'])}, 5일 {p(s['d5'])}, 20일 {p(s['d20'])}, 5일 거래대금 {s['value5']:,.0f}억"
         for s in t["stocks"][:20])
-    roles = "\n".join(f"- {s['name']}: {s['reason'] or '(편입 사유 없음)'}" for s in t["stocks"][:6])
+    roles = "\n".join(f"- {s['name']}: {s['reason'] or '(편입 사유 없음)'}"
+                      + (f" / 회사 소개: {s['company']}" if s.get("company") else "") for s in t["stocks"][:8])
+    more = "\n".join(f"- {s['name']}: {s['reason']}" for s in t["stocks"][8:20] if s["reason"]) or "(없음)"
     news = "\n".join(f"- [{n['datetime']}] ({n['stock']}) {n['title']}: {n['body']}" for n in t["news"]) or "(없음)"
     bench = ", ".join(f"{k} 5일 {p((r[-1][4] / r[-6][4] - 1) * 100)}" for k, r in t["bench"].items() if len(r) > 6)
     return f"""테마: {t['name']} (최근 5거래일 평균 수익률 기준 전체 테마 중 {t['rank']}위)
@@ -115,16 +154,19 @@ def _summarize(t: dict) -> str:
 [설명할 종목과 편입 사유]
 {roles}
 
+[그 밖의 종목 편입 사유 - 분야 나눌 때 참고]
+{more}
+
 [거래대금 상위 종목 뉴스]
 {news}"""
 
 
 def analyze(t: dict) -> dict:
     out = ai.run_json(SYSTEM, SCHEMA, _summarize(t))
-    for k in ("what", "why", "outlook"):
-        if not str(out.get(k, "")).strip():
+    for k in ("overview", "why", "outlook"):
+        if not out.get(k):
             raise RuntimeError(f"AI 결과에 {k} 가 비어 있음")
-    for k in ("summary", "risks", "checklist", "tags"):
+    for k in ("summary", "overview", "drivers", "risks", "checklist", "tags"):
         out[k] = [str(x).strip() for x in out.get(k, []) if str(x).strip()][:8]
     out["title_keyword"] = str(out.get("title_keyword", "")).strip()[:25]
     return out
@@ -132,7 +174,8 @@ def analyze(t: dict) -> dict:
 
 def placeholder() -> dict:
     x = "(미리보기)"
-    return {"title_keyword": "", "summary": [x], "what": x, "why": x, "stocks": [], "outlook": x, "risks": [x],
+    return {"title_keyword": "", "summary": [x], "overview": [x], "fields": [], "drivers": [x],
+            "terms": [], "why": x, "stocks": [], "outlook": x, "risks": [x],
             "checklist": [x], "faq": [{"q": x, "a": x}], "tags": ["테마주"]}
 
 
@@ -267,7 +310,23 @@ def body(t: dict, a: dict, images: set[str], posts: dict[str, dict], others: lis
     add(TOC)
 
     add(H3.format(f"{n} 테마란?"))
-    add(P.format(escape(a["what"])))
+    for para in a["overview"][:4]:
+        add(P.format(escape(para)))
+    known = {s["name"]: s for s in t["stocks"]}
+    rows, used = [], set()
+    for f in a["fields"][:5]:
+        names = [x for x in dict.fromkeys(f["stocks"]) if x in known and x not in used]
+        used.update(names)
+        if names:
+            rows.append([f"<b>{escape(f['name'])}</b>",
+                         f'<span style="color:{MUTED};">{escape(f["desc"])}</span><br><b>{escape(", ".join(names))}</b>'])
+    if len(rows) > 1:
+        parts += [SUB.format("분야별로 나눠 보면"), table(["분야", "하는 일과 관련 종목"], rows, "lw")]
+    if a["drivers"]:
+        parts += [SUB.format("이 테마는 언제 움직이나"), bullets(a["drivers"][:4])]
+    if a["terms"]:
+        parts += [SUB.format("알아두면 좋은 용어"),
+                  table(["용어", "뜻"], [[f"<b>{escape(x['term'])}</b>", escape(x["desc"])] for x in a["terms"][:5]], "lw")]
 
     add(H3.format(f"{n} 테마 최근 흐름"))
     add(cards([("최근 5거래일 평균", pct(t["d5"]), f"전체 테마 중 {t['rank']}위"),
@@ -292,7 +351,6 @@ def body(t: dict, a: dict, images: set[str], posts: dict[str, dict], others: lis
         note += " 종목명을 누르면 이전 분석 글로 이동합니다."
     add(NOTE.format(note))
 
-    known = {s["name"] for s in t["stocks"]}
     roles = [s for s in a["stocks"] if s.get("name") in known and s.get("role")]
     if roles:
         add(H3.format(f"{n} 주요 종목 설명"))
