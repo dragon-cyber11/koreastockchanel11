@@ -22,6 +22,7 @@ ROOT = Path(__file__).parent
 STATE = ROOT / ".state" / "posted.json"
 OUT = ROOT / "out"
 REPOST_DAYS = int(os.environ.get("REPOST_DAYS", "3"))  # 같은 종목은 N일 안에 다시 안 올림
+THEME_REPOST_DAYS = 14  # 휴장일 테마 글: 같은 테마는 N일 안에 다시 안 올림
 
 
 def load_state() -> list[dict]:
@@ -61,7 +62,8 @@ def main():
     ap.add_argument("--code", help="종목코드 지정 (생략 시 핫이슈 종목 자동 선택)")
     ap.add_argument("--market", action="store_true", help="오늘의 증시 마감 시황 글")
     ap.add_argument("--weekly", action="store_true", help="주간 인기 종목 글 (주말엔 자동)")
-    ap.add_argument("--daily", action="store_true", help="주말에도 일간 핫이슈 글로")
+    ap.add_argument("--theme", action="store_true", help="최근 강세 테마 글 (평일 휴장일엔 자동)")
+    ap.add_argument("--daily", action="store_true", help="주말·휴장일에도 일간 핫이슈 글로")
     ap.add_argument("--force", action="store_true", help="휴장일 확인을 건너뛰고 발행")
     ap.add_argument("--visibility", default=os.environ.get("POST_VISIBILITY", "public"),
                     choices=["public", "private"])
@@ -87,6 +89,15 @@ def main():
         return market_post(args)
     from ystock import weekly
     weekly_mode = args.weekly or (weekly.is_weekend() and not args.daily)
+    if args.theme:
+        return theme_post(args)
+    if not (weekly_mode or args.code or args.daily or args.force) \
+            and naver.last_trading_day() != render.today().replace("-", ""):
+        if datetime.now(render.KST).strftime("%H:%M") < "09:20":
+            print("[대기] 오늘 거래 데이터가 아직 없습니다. 휴장일인지 09:20 이후 다시 확인합니다.")
+            sys.exit(6)  # runner.py 가 잠시 뒤 다시 하는 코드
+        print("[휴장일] 최근 강세 테마 글로 대신합니다", flush=True)
+        return theme_post(args)
     state = load_state()
     if args.code:
         code, reason = args.code, "직접 지정"
@@ -166,12 +177,53 @@ def publish_any(title: str, html: str, images: dict, tags: list[str], visibility
                 raise
             print("[발행] 쿠키 만료 → 카카오 계정으로 로그인해서 브라우저로 발행", flush=True)
             return tistory.publish(title, html, images, tags, visibility=visibility)
+        except tistory.PublishUncertain:
+            raise  # 이미 올라갔을 수 있으므로 다시 올리지 않는다 (중복 방지)
         except Exception as e:  # noqa: BLE001
             print(f"[발행] 요청 방식 실패({type(e).__name__}: {str(e)[:150]}), 브라우저로 다시 시도", flush=True)
             return tistory.publish(title, html, images, tags, visibility=visibility)
     except tistory.LoginError as e:
         print(f"[로그인 실패] {e}", flush=True)
         sys.exit(4)
+
+
+def theme_post(args):
+    """평일 휴장일: 최근 5거래일 강세 테마를 하나 골라 글을 올린다. 같은 테마는 THEME_REPOST_DAYS 일 안에 다시 안 올림."""
+    from ystock import theme_post as tp, theme_rank
+    state = load_state()
+    cutoff = (datetime.now(render.KST) - timedelta(days=THEME_REPOST_DAYS)).strftime("%Y-%m-%d")
+    done = {int(s_["code"][len(tp.PREFIX):]) for s_ in state
+            if s_.get("code", "").startswith(tp.PREFIX) and s_["date"] >= cutoff and s_.get("visibility") == "public"}
+    t = theme_rank.pick(done)
+    if not t:
+        print("[테마] 새로 올릴 테마가 없습니다.")
+        sys.exit(3)
+    print(f"[테마] {t['name']} 5일 평균 {t['d5']:+.1f}% ({t['rank']}위, {len(t['stocks'])}종목)", flush=True)
+    tp.enrich(t)
+    if ai.available():
+        a = tp.analyze(t)
+    elif args.dry_run:
+        a = tp.placeholder()
+    else:
+        sys.exit("AI 토큰이 없어 테마 글을 발행하지 않습니다.")
+    workdir = OUT / f"{render.today()}_theme{t['no']}"
+    images = tp.build_images(t, a, workdir)
+    public = [s_ for s_ in state if s_.get("visibility") == "public"
+              and s_.get("url", "").rstrip("/").split("/")[-1].isdigit()]
+    posts = {s_["code"]: s_ for s_ in public}  # 같은 종목은 가장 최근 글
+    others = [s_ for s_ in public if s_["date"] == render.today()][-5:]
+    title = tp.title(t, a["title_keyword"])
+    html = tp.body(t, a, set(images), posts, others)
+    (workdir / "post.html").write_text(html)
+    (workdir / "preview.html").write_text(render.preview_page(title, html, images))
+    print(f"[미리보기] {workdir / 'preview.html'}", flush=True)
+    if args.dry_run:
+        return
+    url = publish_any(title, html, images, a["tags"], args.visibility)
+    print(f"[발행] {url}", flush=True)
+    state.append({"code": tp.code_of(t), "name": f"{t['name']} 테마", "date": render.today(), "url": url,
+                  "visibility": args.visibility, "title": title})
+    save_state(state)
 
 
 def market_post(args):

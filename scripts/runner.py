@@ -8,6 +8,7 @@ GitHub 예약 실행(cron)은 이 계정에서 몇 시간씩 늦거나 빠진다
   - 예약 실행은 사슬이 끊겼을 때 다시 잇는 비상용이다. 이미 실행기가 돌고 있으면 바로 끝난다.
 
 주말(토·일)에는 같은 시각에 '주간 인기 종목'(이번 주 상승률 상위) 글을 올린다 (main.py 가 알아서 판단).
+평일 휴장일(연휴)에는 '최근 강세 테마' 글을 올린다.
 
 발행 규칙:
   - 지금까지 지났어야 할 발행 횟수(SLOTS 중 지난 것)보다 오늘 올린 글이 적으면 하나 올린다.
@@ -204,6 +205,15 @@ def handoff(reason: str, tries: int = 0):
            "-f", "mode=runner", "-f", f"handoff={tag}", check=False)
 
 
+def login_retry(rc: int):
+    """로그인·접속 실패: 시크릿은 잡이 시작될 때만 읽히므로 새 실행기로 넘긴다 (새 쿠키·다른 서버)."""
+    wait = LOGIN_RETRY if LOGIN_TRIES < 10 else LOGIN_RETRY_LONG
+    why = "로그인 실패" if rc == 4 else "티스토리 접속 실패"
+    log(f"{why}. {wait}분 뒤 새 실행기로 다시 시도 ({LOGIN_TRIES + 1}번째)")
+    time.sleep(wait * 60)
+    handoff("로그인 재시도", LOGIN_TRIES + 1)
+
+
 def main():
     if other_runner_active():
         log("이미 다른 실행기가 돌고 있어 종료")
@@ -242,9 +252,12 @@ def main():
                 rc = subprocess.run([sys.executable, "main.py", "--market"], cwd=ROOT).returncode
             if rc == 0:
                 save_state()
+            if rc in (4, 5):
+                login_retry(rc)
+                return
             if rc in (0, 3) or market_tries >= 2:
                 market_done = today
-            elif rc not in (4, 5):
+            else:
                 market_tries += 1
         if skip_day == today or due == 0 or \
                 (t.strftime("%H:%M") > END and not catchup):
@@ -269,17 +282,13 @@ def main():
             last_post = time.monotonic()
             fails = 0
         elif rc == 3:
-            log("휴장일로 판단, 오늘은 쉼")
+            log("올릴 글이 없어 오늘은 쉼")
             skip_day = today
         elif rc in (4, 5):
-            # 티스토리는 서버(IP)에 따라 로그인이 안 되거나 접속이 막히기도 한다.
-            # 새 실행기는 다른 서버에서 뜨므로 처음 몇 번은 빨리, 그 뒤엔 30분 간격으로 다시 시도.
-            wait = LOGIN_RETRY if LOGIN_TRIES < 10 else LOGIN_RETRY_LONG
-            why = "로그인 실패" if rc == 4 else "티스토리 접속 실패(이 서버 IP 문제로 보임)"
-            log(f"{why}. {wait}분 뒤 다른 서버의 새 실행기로 다시 시도 ({LOGIN_TRIES + 1}번째)")
-            time.sleep(wait * 60)
-            handoff("로그인 재시도", LOGIN_TRIES + 1)
+            login_retry(rc)
             return
+        elif rc == 6:  # 장 시작 직후라 휴장일인지 아직 모름
+            time.sleep(5 * 60)
         else:
             fails += 1
             log(f"발행 실패 ({fails}/{MAX_FAILS})")

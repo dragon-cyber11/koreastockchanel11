@@ -44,6 +44,10 @@ class TistoryError(RuntimeError):
     pass
 
 
+class PublishUncertain(TistoryError):
+    """발행 요청은 보냈는데 응답을 못 받음. 글이 올라갔을 수 있어 다시 올리면 중복된다."""
+
+
 class LoginError(TistoryError):
     """로그인 실패 (쿠키 만료·로그아웃 등). 시크릿을 새로 넣기 전까지 재시도해도 소용없다."""
 
@@ -283,6 +287,21 @@ def check_login_requests() -> bool:
     return ok
 
 
+def _find_in_rss(title: str) -> str | None:
+    """응답을 못 받았을 때, 글이 실제로 올라갔는지 RSS 에서 제목으로 확인한다."""
+    import xml.etree.ElementTree as ET
+
+    import requests
+    try:
+        root = ET.fromstring(requests.get(f"{BASE}/rss", timeout=20).content)
+    except Exception:  # noqa: BLE001
+        return None
+    for it in root.iter("item"):
+        if (it.findtext("title") or "").strip() == title.strip():
+            return (it.findtext("link") or "").strip() or None
+    return None
+
+
 def publish_requests(title: str, html: str, images: dict[str, Path], tags: list[str],
                      visibility: str = "public") -> str:
     s = _req_session()
@@ -327,8 +346,16 @@ def publish_requests(title: str, html: str, images: dict[str, Path], tags: list[
         "daumLike": "401", "cclCommercial": 0, "cclDerive": 0, "type": "post",
         "attachments": [], "recaptchaValue": "", "draftSequence": None,
     }
-    r = s.post(f"{BASE}/manage/post.json", data=json.dumps(payload), timeout=60,
-               headers={"Content-Type": "application/json;charset=UTF-8"})
+    import requests
+    try:
+        r = s.post(f"{BASE}/manage/post.json", data=json.dumps(payload), timeout=60,
+                   headers={"Content-Type": "application/json;charset=UTF-8"})
+    except (requests.ReadTimeout, requests.ConnectionError) as e:
+        time.sleep(10)
+        url = _find_in_rss(title)
+        if url:
+            return url
+        raise PublishUncertain(f"발행 응답을 받지 못함: {type(e).__name__}") from e
     if not r.ok:
         DEBUG_DIR.mkdir(parents=True, exist_ok=True)
         (DEBUG_DIR / "publish_response.txt").write_text(f"{r.status_code}\n{r.text}")

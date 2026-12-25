@@ -142,6 +142,11 @@ def _daily(code: str, count: int = 260):
     return rows
 
 
+def last_trading_day() -> str:
+    """마지막으로 거래가 있었던 날(YYYYMMDD). 매일 거래되는 삼성전자 일봉으로 판단한다."""
+    return _daily("005930", 3)[-1][0]
+
+
 def _finance(code: str, period: str) -> dict:
     d = _json(f"{M_API}/stock/{code}/finance/{period}")
     info = d.get("financeInfo") or {}
