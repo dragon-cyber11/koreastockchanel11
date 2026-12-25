@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
+from html import unescape
 
 import requests
 
@@ -138,7 +139,10 @@ def _daily(code: str, count: int = 260):
         p = d.split("|")
         if len(p) >= 6 and p[4] not in ("", "0"):
             num = float if "." in "".join(p[1:5]) else int  # 지수는 소수점
-            rows.append((p[0], num(p[1]), num(p[2]), num(p[3]), num(p[4]), int(float(p[5]))))
+            o, h, l, c = (num(v) for v in p[1:5])
+            if not (o and h and l):  # 거래정지일은 시가·고가·저가가 0 으로 온다 → 종가로 채운다
+                o = h = l = c
+            rows.append((p[0], o, h, l, c, int(float(p[5]))))
     return rows
 
 
@@ -185,8 +189,8 @@ def _news(code: str, n: int = 5) -> list[dict]:
     for group in d if isinstance(d, list) else []:
         for it in group.get("items", []):
             items.append({
-                "title": it.get("title", "").strip(),
-                "body": it.get("body", "").strip(),
+                "title": unescape(it.get("title", "")).strip(),
+                "body": unescape(it.get("body", "")).strip(),
                 "office": it.get("officeName", ""),
                 "datetime": it.get("datetime", ""),
                 "url": (f"https://n.news.naver.com/mnews/article/"

@@ -5,12 +5,13 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 
-import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 
 from . import ai, charts
-from .market import _pct
 from .naver import _daily, _news
-from .render import BTN, GAP, H3, P, QUOTE, TABLE, _li, _short, _tr, today
+from .render import (H3, NOTE, SUB, TOC, P, bullets, cards, closing, faq_list, finish, news_list, pct, post_links,
+                     summary_box, table, today)
+from .style import DOWN, GRAY, INK, LEFT, MUTED, ORANGE, UP, Board, W, date_ticks, price_axis
 
 PREFIX = "THEME:"  # 발행 기록(state)의 code. 예: THEME:587
 
@@ -21,10 +22,6 @@ def code_of(t: dict) -> str:
 
 def _day(d8: str) -> str:
     return f"{int(d8[4:6])}월 {int(d8[6:])}일"
-
-
-def _f(v: float | None) -> str:
-    return _pct(v) if v is not None else "-"
 
 
 def enrich(t: dict) -> dict:
@@ -141,47 +138,40 @@ def placeholder() -> dict:
 
 # ---------------------------------------------------------------- 이미지
 
-def _style(ax):
-    ax.set_facecolor("#fcfcfd")
-    for sp in ("top", "right"):
-        ax.spines[sp].set_visible(False)
-    for sp in ("left", "bottom"):
-        ax.spines[sp].set_color("#ccc")
-    ax.tick_params(colors="#555", labelsize=8)
-    ax.grid(alpha=0.25, linewidth=0.6)
-
-
-def _mark(fig):
-    fig.text(0.99, 0.005, "주식투자 비법노트_Y스탁", fontsize=7, color="#bbb", ha="right", va="bottom")
+def _series(t: dict) -> tuple[list[str], list[tuple]]:
+    """(날짜들, [(이름, 값, 색, 굵기)]) — 60거래일 전을 100 으로 맞춘 테마와 코스피·코스닥."""
+    days = [d for d, _ in t["index"]]
+    out = [(t["name"], [v for _, v in t["index"]], UP, 2.2)]
+    for name, col in (("코스피", GRAY), ("코스닥", ORANGE)):
+        m = {r[0]: r[4] for r in t["bench"].get(name, [])}
+        if days and all(d in m for d in days):
+            out.append((name, [m[d] / m[days[0]] * 100 for d in days], col, 1.3))
+    return days, out
 
 
 def trend_chart(t: dict, path: Path) -> Path | None:
-    """테마 동일 비중 지수와 코스피·코스닥 비교 (60거래일 전 = 100)."""
+    """테마 동일 비중 지수와 코스피·코스닥 비교."""
     if len(t["index"]) < 20:
         return None
-    days = [d for d, _ in t["index"]]
-    fig, ax = plt.subplots(figsize=(9.6, 4.4), dpi=charts.DPI)
-    _style(ax)
-    series = [(t["name"], [v for _, v in t["index"]], charts.UP, 2.2)]
-    for (name, rows), col in zip(t["bench"].items(), ("#6b7280", "#c08a2b")):
-        m = {r[0]: r[4] for r in rows}
-        if all(d in m for d in days):
-            series.append((name, [m[d] / m[days[0]] * 100 for d in days], col, 1.3))
+    days, series = _series(t)
+    b = Board([2.3], header=0.62)
+    ax = b.axes[0]
+    b.text_run(LEFT, 0.17, [(f"{t['name']} 테마 vs 시장", INK, {"size": 11.5, "weight": "bold", "gap": 0.1}),
+                            ("60거래일 전 = 100", MUTED, {"size": 8})])
+    legend = []
     for name, ys, col, lw in series:
-        ax.plot(range(len(days)), ys, color=col, linewidth=lw, label=f"{name} {ys[-1] - 100:+.1f}%")
-    ax.axhline(100, color="#999", linewidth=0.6, linestyle="--")
-    step = max(1, len(days) // 7)
-    ax.set_xticks(range(0, len(days), step))
-    ax.set_xticklabels([f"{d[4:6]}.{d[6:]}" for d in days[::step]])
-    lo, hi = min(min(s[1]) for s in series), max(max(s[1]) for s in series)
-    ax.set_ylim(lo - (hi - lo) * 0.06, hi + (hi - lo) * 0.2)  # 위쪽은 범례 자리
-    ax.legend(loc="upper left", fontsize=8.5, frameon=False, ncol=3)
-    ax.set_title(f"{t['name']} 테마와 시장 비교 (60거래일 전 = 100)", fontsize=11, loc="left", color="#222", pad=8)
-    _mark(fig)
-    fig.tight_layout()
-    fig.savefig(path)
-    plt.close(fig)
-    return path
+        ax.plot(range(len(days)), ys, color=col, linewidth=lw, zorder=3 + lw, solid_capstyle="round")
+        b.tag(ax, ys[-1], f"{ys[-1] - 100:+.1f}%", col, first=name == t["name"])
+        legend += [("─", col), (name if len(name) <= 12 else "이 테마", MUTED, {"gap": 0.04}),
+                   (f"{ys[-1] - 100:+.1f}%", INK, {"weight": "bold", "gap": 0.16})]
+    b.text_run(LEFT, 0.43, legend, 8)
+    ax.axhline(100, color=GRAY, linewidth=0.8, linestyle=(0, (4, 3)), zorder=2)
+    ax.margins(y=0.1)
+    ax.set_xlim(-0.6, len(days) + 0.4)
+    price_axis(ax, 5)
+    date_ticks(ax, days)
+    b.watermark(ax)
+    return b.save(path)
 
 
 def returns_chart(t: dict, path: Path) -> Path | None:
@@ -189,52 +179,67 @@ def returns_chart(t: dict, path: Path) -> Path | None:
     top = sorted((s for s in t["stocks"] if s["d5"] is not None), key=lambda s: -s["d5"])[:12][::-1]
     if len(top) < 3:
         return None
-    fig, ax = plt.subplots(figsize=(9.6, 0.9 + 0.36 * len(top)), dpi=charts.DPI)
-    _style(ax)
-    ax.grid(axis="y", visible=False)
+    b = Board([0.215 * len(top) + 0.08], header=0.42, footer=0.08, right=LEFT)
+    ax = b.axes[0]
+    b.text_run(LEFT, 0.17, [(f"{t['name']} 관련주", INK, {"size": 11.5, "weight": "bold", "gap": 0.1}),
+                            ("최근 5거래일 수익률", MUTED, {"size": 8})])
     vals = [s["d5"] for s in top]
-    ax.barh(range(len(top)), vals, color=[charts.UP if v >= 0 else charts.DOWN for v in vals], height=0.62)
-    ax.set_yticks(range(len(top)))
-    ax.set_yticklabels([s["name"] for s in top], fontsize=9)
+    lo, hi = min(0, *vals), max(0, *vals)
+    sp = (hi - lo) or 1
+    for sp_ in ax.spines.values():
+        sp_.set_visible(False)
+    ax.grid(False)
+    ax.barh(range(len(top)), vals, color=[UP if v >= 0 else DOWN for v in vals], height=0.62, linewidth=0, zorder=3)
+    ax.axvline(0, color=GRAY, linewidth=0.8, zorder=4)
     for i, v in enumerate(vals):
-        ax.annotate(f"{v:+.1f}%", xy=(v, i), xytext=(4 if v >= 0 else -4, 0), textcoords="offset points",
-                    va="center", ha="left" if v >= 0 else "right", fontsize=8, color="#333")
-    ax.axvline(0, color="#999", linewidth=0.7)
-    ax.margins(x=0.12)
-    ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0f}%"))
-    ax.set_title(f"{t['name']} 관련주 최근 5거래일 수익률", fontsize=11, loc="left", color="#222", pad=8)
-    _mark(fig)
-    fig.tight_layout()
-    fig.savefig(path)
-    plt.close(fig)
-    return path
+        ax.text(v + sp * (0.012 if v >= 0 else -0.012), i, f"{v:+.1f}%", va="center", ha="left" if v >= 0 else "right",
+                fontsize=8, weight="bold", color=INK)
+    names = [ax.text(lo - sp * (0.13 if lo < 0 else 0.015), i, s["name"], va="center", ha="right", fontsize=8.2, color=INK)
+             for i, s in enumerate(top)]
+    r = b.fig.canvas.get_renderer()
+    share = max(x.get_window_extent(r).width for x in names) / b.fig.dpi / (W - LEFT * 2) + 0.02  # 이름이 차지할 폭
+    left_edge = lo - sp * (0.13 if lo < 0 else 0.015)
+    right_edge = hi + sp * 0.13
+    ax.set_xlim(right_edge - (right_edge - left_edge) / (1 - share), right_edge)
+    ax.set_ylim(-0.6, len(top) - 0.4)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    return b.save(path)
 
 
 def thumbnail(t: dict, keyword: str, path: Path) -> Path:
-    import matplotlib.patches as mp
-    fig = plt.figure(figsize=(9, 6), dpi=100)
-    fig.patch.set_facecolor("#111827")
-    ax = fig.add_axes([0, 0, 1, 1])
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.axis("off")
-    col = charts.UP if t["d5"] >= 0 else charts.DOWN
-    ax.add_patch(mp.Rectangle((0, 0.93), 1, 0.07, color="#7c3aed"))
-    ax.text(0.05, 0.965, "최근 강세 테마 분석", color="white", fontsize=17, weight="bold", va="center")
-    ax.text(0.95, 0.965, today(), color="white", fontsize=14, va="center", ha="right")
-    size = 44 if len(t["name"]) <= 9 else 34 if len(t["name"]) <= 14 else 25
-    ax.text(0.05, 0.77, t["name"], color="white", fontsize=size, weight="bold", va="center")
-    ax.text(0.05, 0.60, "최근 5거래일 평균", color="#9ca3af", fontsize=15, va="center")
-    ax.text(0.05, 0.49, f"{'▲' if t['d5'] >= 0 else '▼'} {t['d5']:+.1f}%", color=col, fontsize=46, weight="bold",
-            va="center")
-    ax.text(0.05, 0.34, "거래대금 상위  " + " · ".join(s["name"] for s in t["stocks"][:3]), color="white",
-            fontsize=17, va="center")
+    """메인 이미지: 테마 이름·5일 수익률 + 시장과 비교한 차트."""
+    c = charts
+    cv = c.Cover("최근 강세 테마", today())
+    cv.fit(0.05, 0.815, t["name"], c.D_INK, 42, 0.52)
+    cv.fit(0.05, 0.722, " · ".join(s["name"] for s in t["stocks"][:3]), c.D_MUTED, 15, 0.56, weight="medium")
+    col = cv.change(t["d5"], 1)
+    cv.text(0.95, 0.722, "최근 5거래일 평균", c.D_INK, 15, ha="right")
+    if len(t["index"]) >= 20:
+        days, series = _series(t)
+        ax = cv.pane([0.05, 0.12, 0.83, 0.54])
+        for (name, ys, _c, _w), cc, lw in zip(series, (col, "#7d8597", "#b98a3a"), (3.6, 2, 2)):
+            ax.plot(range(len(days)), ys, color=cc, linewidth=lw, zorder=2 + lw)
+            if cc == col:
+                ax.fill_between(range(len(days)), ys, 0, color=col, alpha=0.12, linewidth=0)
+                ax.plot(len(days) - 1, ys[-1], "o", color=col, markersize=10, mec=c.BG, mew=2, zorder=9)
+        allv = [v for s in series for v in s[1]]
+        lo, hi = min(allv), max(allv)
+        pad = (hi - lo) * 0.08 or 1
+        ax.set_ylim(lo - pad, hi + pad)
+        ax.set_xlim(0, len(days) + 0.6)
+        price_axis(ax, 4, lambda v, _: f"{v - 100:+.0f}%")
+        lg = ax.legend(handles=[Line2D([], [], color=cc, linewidth=3, label=x)
+                                for x, cc in zip(("이 테마", *(s[0] for s in series[1:])), (col, "#7d8597", "#b98a3a"))],
+                       title="60거래일 전 대비", loc="best", fontsize=12, title_fontsize=11, labelcolor=c.D_INK,
+                       facecolor=c.BG, edgecolor="none", framealpha=0.75, handlelength=1.2)
+        lg.get_title().set_color(c.D_MUTED)
+        lg.set_zorder(20)
+        date_ticks(ax, days)
+        ax.tick_params(labelbottom=False)
     if keyword:
-        ax.text(0.05, 0.18, f"# {keyword}", color="#fbbf24", fontsize=22, weight="bold", va="center")
-    ax.text(0.95, 0.05, "주식투자 비법노트_Y스탁", color="#6b7280", fontsize=12, ha="right", va="center")
-    fig.savefig(path, facecolor=fig.get_facecolor())
-    plt.close(fig)
-    return path
+        cv.fit(0.05, 0.05, f"# {keyword}", c.D_GOLD, 18, 0.6)
+    return cv.save(path)
 
 
 def build_images(t: dict, a: dict, outdir: Path) -> dict[str, Path]:
@@ -254,74 +259,66 @@ def title(t: dict, keyword: str) -> str:
 
 def body(t: dict, a: dict, images: set[str], posts: dict[str, dict], others: list[dict]) -> str:
     """posts: 종목코드 → 예전에 쓴 종목 분석 글 (표에서 링크로 연결)"""
-    def img(k):
-        return "{{IMG:%s}}" % k
     n = escape(t["name"])
-    parts = [img("thumb")] if "thumb" in images else []
+    parts: list[str] = []
+    add = parts.append
+
+    def img(k):
+        if k in images:
+            add("{{IMG:%s}}" % k)
+    img("thumb")
     if a["summary"]:
-        parts += [QUOTE.format("<b>핵심 요약</b><br />" + "<br />".join(f"✔ {escape(x)}" for x in a["summary"])), GAP]
+        add(summary_box(a["summary"]))
+    add(TOC)
 
-    parts += [H3.format(f"{n} 테마란?"), P.format(escape(a["what"])), GAP]
+    add(H3.format(f"{n} 테마란?"))
+    add(P.format(escape(a["what"])))
 
-    parts.append(H3.format(f"{n} 테마 최근 흐름"))
-    parts.append(QUOTE.format("<br />".join([
-        f"<b>최근 5거래일 평균: {_f(t['d5'])} (전체 테마 중 {t['rank']}위)</b>",
-        f"<b>최근 20거래일 평균: {_f(t['d20'])}</b>",
-        f"<b>5거래일간 오른 종목: {t['up5']}개 / {len(t['stocks'])}개</b>",
-        f"<b>5거래일 거래대금 합계: 약 {t['value5']:,.0f}억원</b>",
-        f"<b>기준: {_day(t['last_day'])} 종가 (오늘은 휴장일)</b>"])))
-    if "trend" in images:
-        parts.append(img("trend"))
-    parts += [P.format("<br />" + escape(a["why"])), GAP]
+    add(H3.format(f"{n} 테마 최근 흐름"))
+    add(cards([("최근 5거래일 평균", pct(t["d5"]), f"전체 테마 중 {t['rank']}위"),
+               ("최근 20거래일 평균", pct(t["d20"]), ""),
+               ("5거래일간 오른 종목", f"{t['up5']} / {len(t['stocks'])}개", ""),
+               ("5거래일 거래대금", f"{t['value5']:,.0f}억원", ""),
+               ("마지막 거래일", pct(t["d1"]), f"{_day(t['last_day'])} 종가 기준")]))
+    img("trend")
+    add(P.format(escape(a["why"])))
 
-    parts.append(H3.format(f"{n} 관련주 한눈에 보기"))
-    if "returns" in images:
-        parts.append(img("returns"))
-    rows = [_tr(["종목", "종가", "1일", "5일", "20일", "5일 거래대금"], head=True)]
+    add(H3.format(f"{n} 관련주 한눈에 보기"))
+    img("returns")
+    rows = []
     for s in t["stocks"][:12]:
         name = escape(s["name"])
         if s["code"] in posts:
             name = f'<a href="{escape(posts[s["code"]]["url"], quote=True)}">{name}</a>'
-        rows.append(_tr([name, f"{s['price']:,}", _f(s["d1"]), _f(s["d5"]), _f(s["d20"]), f"{s['value5']:,.0f}억"]))
-    parts.append(TABLE.format("".join(rows)))
+        rows.append([name, f"{s['price']:,}", pct(s["d1"], 1), pct(s["d5"], 1), pct(s["d20"], 1), f"{s['value5']:,.0f}억"])
+    add(table(["종목", "종가", "1일", "5일", "20일", "5일 거래대금"], rows, "lrrrrr"))
     note = "최근 5거래일 거래대금이 많은 순서입니다. 평균은 종목별 ±50%까지만 반영했습니다."
     if any(s["code"] in posts for s in t["stocks"][:12]):
         note += " 종목명을 누르면 이전 분석 글로 이동합니다."
-    parts += [P.format(note), GAP]
+    add(NOTE.format(note))
 
     known = {s["name"] for s in t["stocks"]}
     roles = [s for s in a["stocks"] if s.get("name") in known and s.get("role")]
     if roles:
-        parts.append(H3.format(f"{n} 주요 종목 설명"))
-        parts.append("<ul>" + "".join(f"<li><b>{escape(s['name'])}</b>: {escape(s['role'])}</li>" for s in roles)
-                     + "</ul>")
-        parts.append(GAP)
+        add(H3.format(f"{n} 주요 종목 설명"))
+        add(table(["종목", "이 테마에서 하는 일"],
+                  [[f"<b>{escape(s['name'])}</b>", escape(s["role"])] for s in roles], "lw"))
 
     if t["news"]:
-        parts += [H3.format(f"{n} 관련 뉴스"), GAP]
-        for x in t["news"][:4]:
-            parts += [BTN.format(escape(x["url"], quote=True), escape(_short(x["title"]))), GAP]
+        add(H3.format(f"{n} 관련 뉴스"))
+        add(news_list(t["news"][:4]))
 
-    parts += [H3.format(f"{n} 테마 전망"), P.format(escape(a["outlook"]))]
-    if a["risks"]:
-        parts += [P.format("<b>리스크 요인</b>"), _li(a["risks"])]
-    if a["checklist"]:
-        parts += [P.format("<b>연휴 뒤 체크할 포인트</b>"), _li(a["checklist"])]
-    parts.append(GAP)
+    add(H3.format(f"{n} 테마 전망"))
+    add(P.format(escape(a["outlook"])))
+    for key, label in (("risks", "리스크 요인"), ("checklist", "연휴 뒤 체크할 포인트")):
+        if a[key]:
+            parts += [SUB.format(label), bullets(a[key])]
 
     if a["faq"]:
-        parts.append(H3.format(f"{n} 자주 묻는 질문"))
-        for f in a["faq"][:4]:
-            parts += [P.format(f"<b>Q. {escape(f['q'])}</b>"), P.format(f"A. {escape(f['a'])}")]
-        parts.append(GAP)
-
+        add(H3.format(f"{n} 자주 묻는 질문"))
+        add(faq_list(a["faq"][:4]))
     if others:
-        parts.append(H3.format("함께 보면 좋은 글"))
-        parts.append("<ul>" + "".join(
-            f'<li><a href="{escape(o["url"], quote=True)}">{escape(o.get("title") or o["name"] + " 분석")}</a></li>'
-            for o in others[::-1]) + "</ul>")
-        parts.append(GAP)
-
-    parts += [P.format(f"<br />최근 강세 테마 <b>{n}</b>에 대한 설명이었습니다."), GAP,
-              P.format("<br /><b>매매에 관한 책임은 투자자 본인에게 있습니다.</b>")]
-    return "\n".join(parts)
+        add(H3.format("함께 보면 좋은 글"))
+        add(post_links(others[::-1]))
+    add(closing(f"최근 강세 테마 <b>{n}</b>에 대한 설명이었습니다."))
+    return finish(parts, n)

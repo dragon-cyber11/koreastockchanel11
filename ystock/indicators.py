@@ -49,6 +49,24 @@ def _row(table: dict, title: str) -> list[float | None]:
     return []
 
 
+def volume_profile(rows, bins: int = 28) -> tuple[list[tuple[float, float, float]], tuple[float, float]] | None:
+    """매물대: 가격 구간별 거래량. 하루 거래량을 그날 저가~고가에 고르게 나눈다. (구간들, 최대 구간)"""
+    if not rows:
+        return None
+    lo, hi = min(r[3] for r in rows), max(r[2] for r in rows)
+    if hi <= lo:
+        return None
+    step = (hi - lo) / bins
+    acc = [0.0] * bins
+    for _, _o, h, l, _c, v in rows:
+        a, b = min(bins - 1, int((l - lo) / step)), min(bins - 1, int((h - lo) / step))
+        for k in range(a, b + 1):
+            acc[k] += v / (b - a + 1)
+    out = [(lo + k * step, lo + (k + 1) * step, v) for k, v in enumerate(acc)]
+    top = max(out, key=lambda x: x[2])
+    return out, (top[0], top[1])
+
+
 def compute(d: StockData) -> dict:
     rows = d.daily
     closes = [float(r[4]) for r in rows]
@@ -151,6 +169,9 @@ def compute(d: StockData) -> dict:
     above = sorted(v for v in cands if v > price * 1.005)[:2]
     below = sorted((v for v in cands if v < price * 0.995), reverse=True)[:2]
 
+    vp = volume_profile(rows[-200:]) if len(rows) > 45 else None
+    poc = (vp[1][0] + vp[1][1]) / 2 if vp else None  # 거래가 가장 많았던 가격
+
     scores = {"추세": min(trend, 25), "수급": min(supply, 25), "실적": min(earn, 25), "밸류에이션": min(val, 25)}
     return {
         "ma": ma, "align": align, "rsi": rsi,
@@ -158,7 +179,7 @@ def compute(d: StockData) -> dict:
         "vol_ratio": vol_ratio, "support": support, "resist": resist,
         "ret5": ret(5), "ret20": ret(20), "ret60": ret(60),
         "foreign5": f5, "organ5": o5, "per": per, "pbr": pbr,
-        "surge": surge, "above": above, "below": below,
+        "surge": surge, "above": above, "below": below, "poc": poc,
         "scores": scores, "total": sum(scores.values()),
     }
 
@@ -176,6 +197,7 @@ def describe(ind: dict) -> str:
             f"5일 외국인 {ind['foreign5']:+,}주 기관 {ind['organ5']:+,}주\n"
             f"위쪽 가격대(저항): {', '.join(f'{v:,}' for v in ind['above']) or '없음(신고가 구간)'}, "
             f"아래쪽 가격대(지지): {', '.join(f'{v:,}' for v in ind['below']) or '없음'}\n"
+            f"최근 200거래일 최대 매물대(거래가 가장 많았던 가격대): {f(ind.get('poc'))}원 부근\n"
             f"최근 1년 +10% 이상 급등일 {ind['surge']['count']}회, 그 뒤 5거래일 평균 수익률 "
             f"{f(ind['surge']['avg5'], '{:+.1f}')}%, 상승 마감 비율 {f(ind['surge']['up_ratio'], '{:.0f}')}%\n"
             f"코드 계산 점수: 추세 {s['추세']}/25, 수급 {s['수급']}/25, 실적 {s['실적']}/25, "

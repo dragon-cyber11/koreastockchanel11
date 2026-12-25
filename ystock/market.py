@@ -7,14 +7,14 @@ AI가 시황 코멘트와 내일 체크 포인트를 쓴다. 오늘 블로그에
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from html import escape
+from html import escape, unescape
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 
 from . import ai, charts
 from .naver import M_API, _daily, _is_common_stock, _json, _list, _num
-from .render import BTN, GAP, H3, P, QUOTE, TABLE, _li, _signed, _tr
+from .render import (H3, NOTE, TOC, P, bullets, cards, closing, color, finish, news_list, pct, post_links, summary_box, table)
+from .style import DOWN, INK, LEFT, MA_COLOR, MUTED, UP, Board, date_ticks, price_axis
 
 KST = timezone(timedelta(hours=9))
 CODE = "MARKET"  # 발행 기록(state)에서 시황 글을 구분하는 코드
@@ -72,7 +72,7 @@ def collect() -> dict:
     pick = lambda t: {"name": t["name"], "pct": _num(t["changeRate"]) or 0.0,  # noqa: E731
                       "rise": t.get("riseCount", 0), "fall": t.get("fallCount", 0)}
     try:
-        news = [{"title": n["tit"], "office": n.get("ohnm", ""), "summary": n.get("subcontent", "")[:120],
+        news = [{"title": unescape(n["tit"]), "office": n.get("ohnm", ""), "summary": n.get("subcontent", "")[:120],
                  "url": f"https://n.news.naver.com/mnews/article/{n['oid']}/{n['aid']}"}
                 for n in _json(f"{M_API}/news/list", category="mainnews", page=1, pageSize=6)]
     except Exception:  # noqa: BLE001
@@ -139,66 +139,61 @@ def analyze(m: dict) -> dict:
 # ---------------------------------------------------------------- 이미지
 
 def index_chart(m: dict, path: Path) -> Path | None:
-    fig, axes = plt.subplots(1, 2, figsize=(9.6, 3.6), dpi=charts.DPI)
-    drew = False
-    for ax, x in zip(axes, m["index"].values()):
-        rows = x["daily"][-60:]
-        if len(rows) < 5:
-            ax.axis("off")
-            continue
-        closes = [r[4] for r in rows]
-        xs = list(range(len(rows)))
-        col = charts.UP if x["pct"] >= 0 else charts.DOWN
-        ax.plot(xs, closes, color=col, linewidth=1.6)
-        ax.fill_between(xs, closes, min(closes), color=col, alpha=0.08)
-        ma = charts._ma(closes, 20)
-        ax.plot(xs, ma, color="#f39c12", linewidth=1, label="20일선")
-        ax.set_title(f"{x['name']} {x['close']} ({x['pct']:+.2f}%)", fontsize=11, loc="left", color="#222")
-        ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:,.0f}"))
-        step = max(1, len(rows) // 4)
-        ax.set_xticks(xs[::step])
-        ax.set_xticklabels([f"{r[0][4:6]}.{r[0][6:]}" for r in rows[::step]], fontsize=8)
-        for sp in ("top", "right"):
-            ax.spines[sp].set_visible(False)
-        ax.grid(alpha=0.25)
-        ax.legend(loc="upper left", fontsize=7.5, frameon=False)
-        ax.tick_params(labelsize=8, colors="#555")
-        drew = True
-    if not drew:
-        plt.close(fig)
+    """코스피·코스닥 최근 60거래일. 위아래 두 칸 (모바일에서 읽히게)."""
+    xs = [x for x in m["index"].values() if len(x["daily"]) >= 5]
+    if not xs:
         return None
-    fig.text(0.99, 0.01, "주식투자 비법노트_Y스탁", fontsize=7, color="#bbb", ha="right")
-    fig.tight_layout()
-    fig.savefig(path)
-    plt.close(fig)
-    return path
+    b = Board([1.55] * len(xs), header=0.6, gap=0.12)
+    b.text_run(LEFT, 0.17, [("코스피 · 코스닥", INK, {"size": 11.5, "weight": "bold", "gap": 0.1}),
+                            ("최근 60거래일", MUTED, {"size": 8})])
+    legend = []
+    for ax, x in zip(b.axes, xs):
+        rows, closes = x["daily"][-60:], [r[4] for r in x["daily"]]
+        ys, i = [r[4] for r in rows], range(len(rows))
+        col = UP if x["pct"] >= 0 else DOWN
+        lo, hi = min(ys), max(ys)
+        pad = (hi - lo) * 0.12 or 1
+        ax.fill_between(i, ys, lo - pad, color=col, alpha=0.08, linewidth=0, zorder=1)
+        ax.plot(i, ys, color=col, linewidth=1.6, zorder=3)
+        ma = charts._ma(closes, 20)[-len(rows):]
+        ax.plot(i, [float("nan") if v is None else v for v in ma], color=MA_COLOR[20], linewidth=1.1, zorder=2)
+        ax.set_ylim(lo - pad, hi + pad * 3)
+        ax.set_xlim(-0.6, len(rows) + 0.2)
+        price_axis(ax, 4)
+        date_ticks(ax, [r[0] for r in rows])
+        charts._pane_label(ax, x["name"])
+        b.tag(ax, ys[-1], f"{ys[-1]:,.2f}" if ys[-1] < 10000 else f"{ys[-1]:,.0f}", col, first=True)
+        legend += [(x["name"], MUTED, {"gap": 0.04}), (f"{x['close']} ({x['pct']:+.2f}%)", col, {"weight": "bold", "gap": 0.16})]
+    b.text_run(LEFT, 0.42, legend + [("─", MA_COLOR[20]), ("20일선", MUTED)], 7.8)
+    return b.save(path)
 
 
 def thumbnail(m: dict, keyword: str, path: Path) -> Path:
-    import matplotlib.patches as mp
-    kp, kq = m["index"]["KOSPI"], m["index"]["KOSDAQ"]
-    fig = plt.figure(figsize=(9, 6), dpi=100)
-    fig.patch.set_facecolor("#111827")
-    ax = fig.add_axes([0, 0, 1, 1])
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.axis("off")
-    ax.add_patch(mp.Rectangle((0, 0.93), 1, 0.07, color="#2563eb"))
-    ax.text(0.05, 0.965, "오늘의 증시 마감 시황", color="white", fontsize=17, weight="bold", va="center")
-    ax.text(0.95, 0.965, today(), color="white", fontsize=14, va="center", ha="right")
-    for i, x in enumerate((kp, kq)):
-        y = 0.72 - i * 0.27
-        col = charts.UP if x["pct"] >= 0 else charts.DOWN
-        ax.text(0.05, y + 0.06, x["name"], color="#9ca3af", fontsize=18, va="center")
-        ax.text(0.05, y - 0.04, x["close"], color="white", fontsize=40, weight="bold", va="center")
-        ax.text(0.95, y - 0.04, f"{'▲' if x['pct'] >= 0 else '▼'} {x['pct']:+.2f}%", color=col, fontsize=36,
-                weight="bold", va="center", ha="right")
+    """메인 이미지: 두 지수의 최근 60일 흐름."""
+    cv = charts.Cover("오늘의 증시 마감 시황", today())
+    for k, x in enumerate((m["index"]["KOSPI"], m["index"]["KOSDAQ"])):
+        x0 = 0.05 + k * 0.47
+        col = charts.D_UP if x["pct"] >= 0 else charts.D_DOWN
+        cv.text(x0, 0.825, x["name"], charts.D_MUTED, 17)
+        cv.fit(x0, 0.75, x["close"], charts.D_INK, 34, 0.4)
+        cv.text(x0, 0.67, f"{'▲' if x['pct'] >= 0 else '▼'} {abs(x['pct']):.2f}%", col, 22, "bold")
+        ys = [r[4] for r in x["daily"][-60:]]
+        if len(ys) < 5:
+            continue
+        ax = cv.pane([x0, 0.13, 0.43, 0.47])
+        lo, hi = min(ys), max(ys)
+        pad = (hi - lo) * 0.08 or 1
+        ax.fill_between(range(len(ys)), ys, lo - pad, color=col, alpha=0.16, linewidth=0)
+        ax.plot(range(len(ys)), ys, color=col, linewidth=3)
+        ax.plot(len(ys) - 1, ys[-1], "o", color=col, markersize=9, mec=charts.BG, mew=2)
+        ax.set_ylim(lo - pad, hi + pad)
+        ax.set_xlim(0, len(ys) + 0.8)
+        ax.set_yticks([])
+        date_ticks(ax, [r[0] for r in x["daily"][-60:]])
+        ax.tick_params(labelbottom=False)
     if keyword:
-        ax.text(0.05, 0.13, f"# {keyword}", color="#fbbf24", fontsize=22, weight="bold", va="center")
-    ax.text(0.95, 0.05, "주식투자 비법노트_Y스탁", color="#6b7280", fontsize=12, ha="right", va="center")
-    fig.savefig(path, facecolor=fig.get_facecolor())
-    plt.close(fig)
-    return path
+        cv.fit(0.05, 0.05, f"# {keyword}", charts.D_GOLD, 18, 0.6)
+    return cv.save(path)
 
 
 # ---------------------------------------------------------------- 본문
@@ -214,76 +209,57 @@ def _pct(v: float) -> str:
 
 
 def body(m: dict, a: dict, images: set[str], posts: list[dict]) -> str:
-    img = lambda k: "{{IMG:%s}}" % k  # noqa: E731
-    parts = []
-    if "thumb" in images:
-        parts.append(img("thumb"))
+    parts: list[str] = []
+    add = parts.append
+
+    def img(k):
+        if k in images:
+            add("{{IMG:%s}}" % k)
+    img("thumb")
     if a.get("summary"):
-        parts.append(QUOTE.format("<b>핵심 요약</b><br />" + "<br />".join(f"✔ {escape(x)}" for x in a["summary"])))
-        parts.append(GAP)
+        add(summary_box(a["summary"]))
+    add(TOC)
 
-    parts.append(H3.format("오늘의 지수"))
-    rows = [_tr(["지수", "종가", "등락", "상승 / 하락 / 보합", "상한 / 하한"], head=True)]
-    for x in m["index"].values():
-        rows.append(_tr([f"<b>{escape(x['name'])}</b>", escape(x["close"]), _pct(x["pct"]),
-                         f"{x['rise']} / {x['fall']} / {x['steady']}", f"{x['upper']} / {x['lower']}"]))
+    add(H3.format("오늘의 지수"))
+    items = [(escape(x["name"]), escape(x["close"]), pct(x["pct"])) for x in m["index"].values()]
     if m["fx"] and m["fx"]["pct"] is not None:
-        rows.append(_tr(["<b>원/달러 환율</b>", f"{escape(m['fx']['close'] or '-')}원", _pct(m["fx"]["pct"]), "-", "-"]))
-    parts.append(TABLE.format("".join(rows)))
-    if "index" in images:
-        parts.append(img("index"))
-    parts.append(P.format("<br />" + escape(a["comment"])))
-    parts.append(GAP)
+        items.append(("원/달러 환율", f"{escape(m['fx']['close'] or '-')}원", pct(m["fx"]["pct"])))
+    add(cards([(n, v, color(s_)) for n, v, s_ in items]))
+    img("index")
+    add(table(["시장", "상승", "하락", "보합", "상한가", "하한가"],
+              [[f"<b>{escape(x['name'])}</b>", f"{x['rise']}", f"{x['fall']}", f"{x['steady']}", f"{x['upper']}",
+                f"{x['lower']}"] for x in m["index"].values()], "lrrrrr"))
+    add(P.format(escape(a["comment"])))
 
-    parts.append(H3.format("투자자별 매매 동향"))
-    rows = [_tr(["시장", "개인", "외국인", "기관"], head=True)]
-    for x in m["index"].values():
-        rows.append(_tr([escape(x["name"]), _signed(x["personal"]), _signed(x["foreign"]), _signed(x["organ"])]))
-    parts.append(TABLE.format("".join(rows)))
-    parts.append(P.format("단위: 억원 (순매수 +, 순매도 -)"))
-    parts.append(P.format(escape(a["flow"])))
-    parts.append(GAP)
+    add(H3.format("투자자별 매매 동향"))
+    add(table(["시장", "개인", "외국인", "기관"],
+              [[f"<b>{escape(x['name'])}</b>", *(f"{x[k]:+,}" for k in ("personal", "foreign", "organ"))]
+               for x in m["index"].values()], "lrrr"))
+    add(NOTE.format("단위: 억원 (순매수 +, 순매도 -)"))
+    add(P.format(escape(a["flow"])))
 
     for key, label in (("up", "상승률 상위 종목"), ("down", "하락률 상위 종목")):
         if m[key]:
-            parts.append(H3.format(f"오늘의 {label}"))
-            rows = [_tr(["종목", "시장", "현재가", "등락률", "거래대금"], head=True)]
-            for x in m[key]:
-                link = f'<a href="https://m.stock.naver.com/domestic/stock/{x["code"]}/total">{escape(x["name"])}</a>'
-                rows.append(_tr([link, "코스피" if x["market"] == "KOSPI" else "코스닥", escape(x["price"]),
-                                 _pct(x["pct"]), escape(x["value"])]))
-            parts.append(TABLE.format("".join(rows)))
-            parts.append(GAP)
+            add(H3.format(f"오늘의 {label}"))
+            add(table(["종목", "시장", "현재가", "등락률", "거래대금"],
+                      [[f'<a href="https://m.stock.naver.com/domestic/stock/{x["code"]}/total">{escape(x["name"])}</a>',
+                        "코스피" if x["market"] == "KOSPI" else "코스닥", escape(x["price"]), pct(x["pct"]),
+                        escape(x["value"])] for x in m[key]], "llrrr"))
 
-    parts.append(H3.format("강세 · 약세 테마"))
-    rows = [_tr(["강세 테마", "등락", "약세 테마", "등락"], head=True)]
-    for h, c in zip(m["hot_themes"], m["cold_themes"]):
-        rows.append(_tr([escape(h["name"]), _pct(h["pct"]), escape(c["name"]), _pct(c["pct"])]))
-    parts.append(TABLE.format("".join(rows)))
-    parts.append(P.format("<br />" + escape(a["themes"])))
-    parts.append(GAP)
+    add(H3.format("강세 · 약세 테마"))
+    add(table(["강세 테마", "등락", "약세 테마", "등락"],
+              [[escape(h["name"]), pct(h["pct"]), escape(c["name"]), pct(c["pct"])]
+               for h, c in zip(m["hot_themes"], m["cold_themes"])], "wrwr"))
+    add(P.format(escape(a["themes"])))
 
     if posts:
-        parts.append(H3.format("오늘 분석한 HOT 종목"))
-        parts.append("<ul>" + "".join(
-            f'<li><a href="{escape(p_["url"], quote=True)}">{escape(p_.get("title") or p_["name"] + " 분석")}</a></li>'
-            for p_ in posts) + "</ul>")
-        parts.append(GAP)
-
+        add(H3.format("오늘 분석한 HOT 종목"))
+        add(post_links(posts))
     if m["news"]:
-        parts.append(H3.format("오늘의 주요 증시 뉴스"))
-        parts.append(GAP)
-        for n in m["news"][:5]:
-            t = n["title"] if len(n["title"]) <= 32 else n["title"][:32] + "..."
-            parts.append(BTN.format(escape(n["url"], quote=True), escape(t)))
-            parts.append(GAP)
-
+        add(H3.format("오늘의 주요 증시 뉴스"))
+        add(news_list(m["news"][:5]))
     if a.get("tomorrow"):
-        parts.append(H3.format("내일 체크 포인트"))
-        parts.append(_li(a["tomorrow"]))
-        parts.append(GAP)
-
-    parts.append(P.format("<br />오늘의 증시 마감 시황이었습니다."))
-    parts.append(GAP)
-    parts.append(P.format("<br /><b>매매에 관한 책임은 투자자 본인에게 있습니다.</b>"))
-    return "\n".join(parts)
+        add(H3.format("내일 체크 포인트"))
+        add(bullets(a["tomorrow"]))
+    add(closing("오늘의 증시 마감 시황이었습니다."))
+    return finish(parts)

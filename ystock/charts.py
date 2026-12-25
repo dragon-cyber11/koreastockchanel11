@@ -1,50 +1,20 @@
-"""차트(200일·상세 40일·수급)와 실적 표, 썸네일 이미지를 만든다."""
+"""종목 글 차트(200일·상세 40일·수급·실적)와 메인 이미지를 만든다. 모양은 style.py."""
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib import font_manager  # noqa: E402
-import matplotlib.patches  # noqa: E402,F401
-
-from .naver import StockData  # noqa: E402
-
-UP, DOWN = "#e0352b", "#1f5fd1"  # 국내 관례: 상승 빨강, 하락 파랑
+from .indicators import volume_profile
+from .naver import StockData
+from .style import (BRAND, DOWN, GRAY, GREEN, INK, LEFT, LINE, MA_COLOR, MUTED, ORANGE, PURPLE, UP, W, Board, big_number,
+                    candles, date_ticks, eok, plt, price_axis, round3, sign_color)
 
 
-def _setup_font():
-    for name in ("NanumGothic", "NanumBarunGothic", "Noto Sans CJK KR", "Malgun Gothic"):
-        if any(f.name == name for f in font_manager.fontManager.ttflist):
-            plt.rcParams["font.family"] = name
-            break
-    plt.rcParams["axes.unicode_minus"] = False
-
-
-_setup_font()
-
-
-def _ma(values: list[int], n: int) -> list[float | None]:
+def _ma(values: list[float], n: int) -> list[float | None]:
     out: list[float | None] = []
     for i in range(len(values)):
         out.append(sum(values[i - n + 1:i + 1]) / n if i + 1 >= n else None)
     return out
-
-
-MAS = ((5, "#8e44ad"), (20, "#f39c12"), (60, "#16a085"), (120, "#7f8c8d"))
-DPI = 150
-
-
-def _won(v, _=None):
-    return f"{v:,.0f}"
-
-
-def _vol(v, _=None):
-    return f"{v/1e6:.1f}M" if v >= 1e6 else f"{v/1e3:.0f}K"
 
 
 def _rsi_series(closes: list[int], n: int = 14) -> list[float | None]:
@@ -62,152 +32,140 @@ def _rsi_series(closes: list[int], n: int = 14) -> list[float | None]:
     return out
 
 
-def _tag(ax, y, text, color, x_frac=1.0):
-    ax.annotate(text, xy=(x_frac, y), xycoords=("axes fraction", "data"), xytext=(3, 0),
-                textcoords="offset points", fontsize=7.5, va="center", ha="left", color="white",
-                bbox={"boxstyle": "round,pad=0.25", "fc": color, "ec": "none"}, annotation_clip=False)
-
-
 def price_chart(d: StockData, days: int, path: Path, detail: bool = False) -> Path | None:
-    """일봉 캔들 + 이동평균선 + 거래량. detail=True 면 볼린저밴드·지지/저항선·RSI 까지."""
-    rows_all = d.daily
-    if len(rows_all) < 5:
+    """일봉 캔들 + 이동평균 + 거래량. 긴 차트는 매물대, detail 은 볼린저밴드·지지/저항선·RSI."""
+    allr = d.daily
+    if len(allr) < 5:
         return None
-    closes_all = [r[4] for r in rows_all]
-    vols_all = [r[5] for r in rows_all]
-    rows = rows_all[-days:]
-    off = len(rows_all) - len(rows)
-    n = len(rows)
+    rows = allr[-days:]
+    off, n = len(allr) - len(rows), len(rows)
+    closes = [r[4] for r in allr]
     x = list(range(n))
-    dates = [datetime.strptime(r[0], "%Y%m%d") for r in rows]
+    b = Board([2.65, 0.62, 0.72] if detail else [2.75, 0.68], header=0.84)
+    ax, axv = b.axes[0], b.axes[1]
 
-    ratios = [3.2, 1, 0.9] if detail else [3.2, 1]
-    fig, axes = plt.subplots(len(ratios), 1, figsize=(9.6, 6.0 if detail else 4.9), dpi=DPI, sharex=True,
-                             gridspec_kw={"height_ratios": ratios, "hspace": 0.06})
-    ax, axv = axes[0], axes[1]
-    for a in axes:
-        a.set_facecolor("#fcfcfd")
-        for sp in ("top", "right"):
-            a.spines[sp].set_visible(False)
-        a.spines["left"].set_color("#ccc")
-        a.spines["bottom"].set_color("#ccc")
-        a.tick_params(colors="#555", labelsize=8)
-        a.grid(alpha=0.25, linewidth=0.6)
+    # 제목줄: 종목명 / 시고저종 / 선 범례
+    _, o, h, l, c, v = rows[-1]
+    prev = rows[-2][4] if n > 1 else o
+    chg, pct = c - prev, (c / prev - 1) * 100 if prev else 0.0
+    if c == d.price:  # 네이버 공식 등락률(대체거래소 포함)은 일봉끼리 뺀 값과 조금 다를 수 있다. 본문과 맞춘다
+        chg, pct = d.change, d.change_pct
+    col = sign_color(chg)
+    b.text_run(LEFT, 0.17, [(d.name, INK, {"size": 12.5, "weight": "bold", "gap": 0.1}),
+                               (f"{d.code} · {d.market} · 일봉 {n}거래일", MUTED, {"size": 8})])
+    ohlc = [p for k, val in (("시", o), ("고", h), ("저", l), ("종", c))
+            for p in ((k, MUTED, {"gap": 0.03}), (f"{val:,}", col, {"gap": 0.1}))]
+    b.text_run(LEFT, 0.44, ohlc + [(f"{chg:+,} ({pct:+.2f}%)", col, {"weight": "bold"})], 8.2)
+    legend = []
+    for m in ((5, 20, 60) if detail else (20, 60, 120)):
+        seg = _ma(closes, m)[off:]
+        if any(s is not None for s in seg):
+            ax.plot(x, [float("nan") if s is None else s for s in seg], color=MA_COLOR[m], linewidth=1.25, zorder=4)
+            legend += [("─", MA_COLOR[m]), (f"{m}일", MUTED, {"gap": 0.03}),
+                       (f"{seg[-1]:,.0f}" if seg[-1] else "-", INK, {"gap": 0.13})]
 
-    # 볼린저밴드 (20일, 2σ)
-    if detail and len(closes_all) >= 20:
-        mid, upb, lob = [], [], []
-        for i in range(off, len(closes_all)):
-            w = closes_all[max(0, i - 19):i + 1]
-            if len(w) < 20:
-                mid.append(None); upb.append(None); lob.append(None)  # noqa: E702
-                continue
+    lo_v, hi_v = min(r[3] for r in rows), max(r[2] for r in rows)
+    span = hi_v - lo_v or hi_v * 0.05 or 1
+
+    if detail and len(closes) >= 21:  # 볼린저밴드 (20일, 2σ)
+        xs, ub, lb = [], [], []
+        for i in range(max(off, 19), len(closes)):
+            w = closes[i - 19:i + 1]
             m = sum(w) / 20
-            sd = (sum((v - m) ** 2 for v in w) / 20) ** 0.5
-            mid.append(m); upb.append(m + 2 * sd); lob.append(m - 2 * sd)  # noqa: E702
-        xs = [i for i, v in enumerate(upb) if v is not None]
+            sd = (sum((q - m) ** 2 for q in w) / 20) ** 0.5
+            xs.append(i - off)
+            ub.append(m + 2 * sd)
+            lb.append(m - 2 * sd)
         if len(xs) >= 2:
-            ax.fill_between(xs, [lob[i] for i in xs], [upb[i] for i in xs], color="#f39c12", alpha=0.08,
-                            linewidth=0, label="볼린저밴드")
-            ax.plot(xs, [upb[i] for i in xs], color="#f39c12", alpha=0.35, linewidth=0.7)
-            ax.plot(xs, [lob[i] for i in xs], color="#f39c12", alpha=0.35, linewidth=0.7)
+            ax.fill_between(xs, lb, ub, color="#64748b", alpha=0.07, linewidth=0, zorder=1)
+            for ys in (ub, lb):
+                ax.plot(xs, ys, color="#64748b", alpha=0.45, linewidth=0.8, zorder=2)
+            legend += [("■", "#cbd2dc"), ("볼린저밴드", MUTED, {"gap": 0.13})]
+    if not detail:
+        vp = volume_profile(rows)
+        if vp:
+            bars, (p0, p1) = vp
+            top = max(q[2] for q in bars) or 1
+            for y0, y1, q in bars:
+                best = y0 == p0
+                ax.barh((y0 + y1) / 2, q / top * n * 0.26, height=(y1 - y0) * 0.82, left=-1.5,
+                        color="#5b6b8c" if best else "#94a3b8", alpha=0.42 if best else 0.2, linewidth=0, zorder=1)
+            legend += [("■", "#a3adbf"), ("최대 매물대", MUTED, {"gap": 0.03}),
+                       (f"{round3((p0 + p1) / 2):,}원 부근", INK)]
+    b.text_run(LEFT, 0.67, legend, 7.8)
 
-    # 주간 글이면 이번 주 구간 음영
     wk = d.extra.get("weekly")
-    if wk and detail:
-        start = wk["start"].replace("-", "")
-        idx = [i for i, r in enumerate(rows) if r[0] >= start]
+    if wk and detail:  # 주간 글이면 이번 주 구간 음영
+        idx = [i for i, r in enumerate(rows) if r[0] >= wk["start"].replace("-", "")]
         if idx:
-            ax.axvspan(idx[0] - 0.5, idx[-1] + 0.5, color="#e0352b", alpha=0.06, linewidth=0)
-            ax.text(idx[0] - 0.4, 1.0, "이번 주", transform=ax.get_xaxis_transform(), fontsize=8,
-                    color="#e0352b", va="top")
+            ax.axvspan(idx[0] - 0.5, idx[-1] + 0.5, color=ORANGE, alpha=0.09, linewidth=0, zorder=0.8)
+            ax.text((idx[0] + idx[-1]) / 2, 0.02, "이번 주", transform=ax.get_xaxis_transform(), fontsize=7.6,
+                    color=MUTED, va="bottom", ha="center")
 
-    body_w = 0.62 if n <= 60 else 0.72
-    for i, (_, o, h, l, c, _v) in enumerate(rows):
-        col = UP if c >= o else DOWN
-        ax.vlines(i, l, h, color=col, linewidth=0.7 if n > 60 else 1)
-        ax.bar(i, max(abs(c - o), (h - l) * 0.02, 1), bottom=min(o, c), color=col, width=body_w,
-               edgecolor=col, linewidth=0.3)
-    for m, col in MAS:
-        seg = _ma(closes_all, m)[off:]
-        if any(v is not None for v in seg):
-            cur = seg[-1]
-            label = f"{m}일 {cur:,.0f}" if cur else f"{m}일"
-            ax.plot(x, seg, color=col, linewidth=1.1, label=label)
+    candles(ax, rows)
 
-    # 기간 최고·최저 표시
+    # 기간 최고·최저
     hi_i = max(range(n), key=lambda i: rows[i][2])
     lo_i = min(range(n), key=lambda i: rows[i][3])
-    def _ha(i):
-        return "left" if i < n * 0.1 else "right" if i > n * 0.9 else "center"
-    ax.annotate(f"최고 {rows[hi_i][2]:,}", xy=(hi_i, rows[hi_i][2]), xytext=(0, 7), textcoords="offset points",
-                fontsize=7.5, ha=_ha(hi_i), color=UP)
-    ax.annotate(f"최저 {rows[lo_i][3]:,}", xy=(lo_i, rows[lo_i][3]), xytext=(0, -11), textcoords="offset points",
-                fontsize=7.5, ha=_ha(lo_i), color=DOWN)
+    for i, val, name, dy in ((hi_i, rows[hi_i][2], "최고", 8), (lo_i, rows[lo_i][3], "최저", -8)):
+        ha = "left" if i < n * 0.16 else "right" if i > n * 0.84 else "center"
+        extra = f" (현재 {(c / val - 1) * 100:+.1f}%)" if i != n - 1 else ""
+        ax.annotate(f"{name} {val:,}{extra}", xy=(i, val), xytext=(0, dy), textcoords="offset points",
+                    fontsize=7.6, ha=ha, va="center", color=INK, zorder=6,
+                    bbox={"fc": "white", "ec": "none", "alpha": 0.7, "pad": 0.8})
 
-    # 지지·저항선 (상세 차트)
     ind = d.extra.get("indicators") or {}
     if detail:
-        lo_v, hi_v = min(r[3] for r in rows), max(r[2] for r in rows)
-        span = hi_v - lo_v or 1
-        near = span * 0.06  # 현재가 표시와 겹치면 생략
-        for v in ind.get("above", [])[:1]:
-            if v <= hi_v + span * 0.25 and abs(v - d.price) > near:
-                ax.axhline(v, color=UP, linewidth=0.8, linestyle=(0, (4, 3)), alpha=0.7)
-                _tag(ax, v, f"저항 {v:,}", UP)
-        for v in ind.get("below", [])[:1]:
-            if v >= lo_v - span * 0.25 and abs(v - d.price) > near:
-                ax.axhline(v, color="#16a085", linewidth=0.8, linestyle=(0, (4, 3)), alpha=0.7)
-                _tag(ax, v, f"지지 {v:,}", "#16a085")
+        for vals, name, lc in ((ind.get("above", []), "저항", UP), (ind.get("below", []), "지지", GREEN)):
+            for val in vals[:1]:
+                if lo_v - span * 0.12 <= val <= hi_v + span * 0.12:
+                    ax.axhline(val, color=lc, linewidth=0.9, linestyle=(0, (5, 3)), alpha=0.75, zorder=2.5)
+                    ax.text(-1.1, val, f" {name} ", fontsize=7.6, weight="bold", color=lc, va="center", zorder=7,
+                            bbox={"fc": "white", "ec": "none", "alpha": 0.9, "pad": 0.6})
+                    b.tag(ax, val, f"{val:,}", lc)
+    ax.axhline(c, color=col, linewidth=0.8, linestyle=(0, (1.5, 2)), zorder=2.6)
+    b.tag(ax, c, f"{c:,}", col, first=True)
+    price_axis(ax)
+    ax.set_xlim(-1.5, n + (0.8 if detail else 2))
+    ax.set_ylim(lo_v - span * 0.13, hi_v + span * 0.13)
+    b.watermark(ax)
 
-    last = rows[-1][4]
-    up_day = last >= (rows[-2][4] if n > 1 else rows[-1][1])
-    ax.axhline(last, color="#999", linewidth=0.5, linestyle=":")
-    _tag(ax, last, f"{last:,}", UP if up_day else DOWN)
-    ax.legend(loc="upper left", fontsize=7.5, frameon=False, ncol=5, handlelength=1.4)
-    sign = "+" if d.change_pct >= 0 else ""
-    ax.set_title(f"{d.name}({d.code})  일봉 {n}거래일   현재 {d.price:,}원 ({sign}{d.change_pct:.2f}%)",
-                 fontsize=11, loc="left", color="#222", pad=8)
-    ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(_won))
-    ax.set_xlim(-1, n + 0.5)
-    lo_v, hi_v = min(r[3] for r in rows), max(r[2] for r in rows)
-    pad = (hi_v - lo_v) * 0.1 or hi_v * 0.05
-    ax.set_ylim(lo_v - pad * 1.8, hi_v + pad * 2.6)  # 위쪽은 범례, 아래는 최저가 표시 자리
-
-    vcols = [UP if r[4] >= r[1] else DOWN for r in rows]
-    axv.bar(x, [r[5] for r in rows], color=vcols, width=body_w, alpha=0.85)
-    vma = _ma(vols_all, 20)[off:]
-    if any(v is not None for v in vma):
-        axv.plot(x, vma, color="#555", linewidth=0.9, label="거래량 20일 평균")
-        axv.legend(loc="upper left", fontsize=7, frameon=True, facecolor="white", edgecolor="none",
-                   framealpha=0.8)
-    axv.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(_vol))
+    # 거래량
+    vols = [r[5] for r in allr]
+    axv.bar(x, [r[5] for r in rows], color=[UP if r[4] >= r[1] else DOWN for r in rows], width=0.72, alpha=0.5,
+            linewidth=0, zorder=3)
+    vma = _ma(vols, 20)
+    if any(q is not None for q in vma[off:]):
+        axv.plot(x, [float("nan") if q is None else q for q in vma[off:]], color=INK, linewidth=0.9, alpha=0.6, zorder=4)
+    base = sum(vols[-21:-1]) / 20 if len(vols) > 20 else None
+    _pane_label(axv, f"거래량 {big_number(v)}" + (f" · 20일 평균의 {v / base:.1f}배" if base else ""))
+    axv.set_ylim(0, max(r[5] for r in rows) * 1.45 or 1)
+    price_axis(axv, 2, big_number)
 
     if detail:
-        axr = axes[2]
-        rsi = _rsi_series(closes_all)[off:]
-        axr.axhspan(70, 100, color=UP, alpha=0.06, linewidth=0)
-        axr.axhspan(0, 30, color=DOWN, alpha=0.06, linewidth=0)
-        axr.axhline(70, color=UP, linewidth=0.6, linestyle="--", alpha=0.6)
-        axr.axhline(30, color=DOWN, linewidth=0.6, linestyle="--", alpha=0.6)
-        axr.plot(x, rsi, color="#8e44ad", linewidth=1.1)
-        axr.set_ylim(0, 100)
+        axr = b.axes[2]
+        rsi = _rsi_series(closes)[off:]
+        axr.axhspan(30, 70, color=PURPLE, alpha=0.05, linewidth=0, zorder=0.5)
+        for lv in (30, 70):
+            axr.axhline(lv, color=GRAY, linewidth=0.7, linestyle=(0, (4, 3)), zorder=1)
+        axr.plot(x, [float("nan") if q is None else q for q in rsi], color=PURPLE, linewidth=1.25, zorder=3)
+        axr.set_ylim(5, 108)
         axr.set_yticks([30, 70])
-        cur = next((v for v in reversed(rsi) if v is not None), None)
-        axr.text(0.005, 0.92, f"RSI(14) {cur:.1f}" if cur is not None else "RSI(14)",
-                 transform=axr.transAxes, fontsize=7.5, va="top", color="#8e44ad")
-        bottom = axr
-    else:
-        bottom = axv
+        cur = next((q for q in reversed(rsi) if q is not None), None)
+        state = "" if cur is None else " 과열권" if cur >= 70 else " 침체권" if cur <= 30 else ""
+        _pane_label(axr, "RSI(14)" + (f" {cur:.1f}{state}" if cur is not None else ""))
+        if cur is not None:
+            b.tag(axr, cur, f"{cur:.1f}", PURPLE, first=True)
+    for a in b.axes[1:]:
+        a.set_xlim(ax.get_xlim())
+    for a in b.axes:
+        date_ticks(a, [r[0] for r in rows])
+    return b.save(path)
 
-    step = max(1, n // 7)
-    bottom.set_xticks(x[::step])
-    bottom.set_xticklabels([dt.strftime("%y.%m.%d") for dt in dates[::step]], fontsize=7.5)
-    fig.text(0.99, 0.005, "주식투자 비법노트_Y스탁", fontsize=7, color="#bbb", ha="right", va="bottom")
-    fig.subplots_adjust(left=0.08, right=0.9, top=0.93, bottom=0.07)
-    fig.savefig(path)
-    plt.close(fig)
-    return path
+
+def _pane_label(ax, text: str):
+    ax.text(0.008, 0.93, text, transform=ax.transAxes, fontsize=7.6, va="top", color=INK, zorder=8,
+            bbox={"fc": "white", "ec": "none", "alpha": 0.75, "pad": 1.2})
 
 
 def flow_chart(d: StockData, path: Path) -> Path | None:
@@ -216,43 +174,42 @@ def flow_chart(d: StockData, path: Path) -> Path | None:
     if len(tr) < 5:
         return None
     x = list(range(len(tr)))
-    dates = [t["date"] for t in tr]
-    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(9.6, 4.6), dpi=DPI, sharex=True,
-                                  gridspec_kw={"height_ratios": [2.4, 1], "hspace": 0.08})
-    for a in (ax, ax2):
-        a.set_facecolor("#fcfcfd")
-        for sp in ("top", "right"):
-            a.spines[sp].set_visible(False)
-        a.tick_params(colors="#555", labelsize=8)
-        a.grid(alpha=0.25, linewidth=0.6)
-    for key, label, col in (("foreign", "외국인", "#e67e22"), ("organ", "기관", "#16a085"),
-                            ("individual", "개인", "#7f8c8d")):
+    ratio = [_num_pct(t["foreign_ratio"]) for t in tr]
+    has_ratio = all(r is not None for r in ratio)
+    b = Board([2.0, 0.75] if has_ratio else [2.0], header=0.62)
+    ax = b.axes[0]
+    b.text_run(LEFT, 0.17, [("투자자별 누적 순매수", INK, {"size": 11.5, "weight": "bold", "gap": 0.1}),
+                               (f"{d.name} · 최근 {len(tr)}거래일 · 주", MUTED, {"size": 8})])
+    legend = []
+    for key, label, col in (("foreign", "외국인", ORANGE), ("organ", "기관", GREEN), ("individual", "개인", PURPLE)):
         acc, run = [], 0
         for t in tr:
             run += t[key]
             acc.append(run)
-        ax.plot(x, acc, color=col, linewidth=1.6, label=f"{label} {acc[-1]:+,}주")
-    ax.axhline(0, color="#999", linewidth=0.6)
-    ax.legend(loc="upper left", fontsize=8, frameon=False, ncol=3)
-    ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
-    ax.set_title(f"{d.name}  최근 {len(tr)}거래일 투자자별 누적 순매수 (주)", fontsize=11, loc="left",
-                 color="#222", pad=8)
-    ratio = [_num_pct(t["foreign_ratio"]) for t in tr]
-    if any(r is not None for r in ratio):
-        ax2.plot(x, ratio, color="#e67e22", linewidth=1.2)
-        ax2.fill_between(x, [r or 0 for r in ratio], min(r for r in ratio if r is not None),
-                         color="#e67e22", alpha=0.1)
-        ax2.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:.2f}%"))
-        ax2.text(0.005, 0.9, "외국인 보유율", transform=ax2.transAxes, fontsize=7.5, va="top", color="#e67e22")
-    step = max(1, len(tr) // 7)
-    ax2.set_xticks(x[::step])
-    ax2.set_xticklabels([f"{t[4:6]}.{t[6:]}" for t in dates[::step]], fontsize=7.5)
-    ax.set_xlim(-0.5, len(tr) - 0.5)
-    fig.text(0.99, 0.005, "주식투자 비법노트_Y스탁", fontsize=7, color="#bbb", ha="right", va="bottom")
-    fig.subplots_adjust(left=0.1, right=0.97, top=0.9, bottom=0.08)
-    fig.savefig(path)
-    plt.close(fig)
-    return path
+        ax.plot(x, acc, color=col, linewidth=1.7, zorder=3, solid_capstyle="round")
+        ax.plot(x[-1], acc[-1], "o", color=col, markersize=4.5, mec="white", mew=1, zorder=4)
+        b.tag(ax, acc[-1], label, col)
+        legend += [("─", col), (label, MUTED, {"gap": 0.04}),
+                   (("+" if acc[-1] > 0 else "") + big_number(acc[-1]), INK, {"weight": "bold", "gap": 0.18})]
+    b.text_run(LEFT, 0.43, legend, 8.2)
+    ax.axhline(0, color=GRAY, linewidth=0.8, zorder=2)
+    ax.margins(y=0.12)
+    price_axis(ax, 5, big_number)
+    b.watermark(ax)
+    if has_ratio:
+        ax2 = b.axes[1]
+        lo, hi = min(ratio), max(ratio)
+        pad = (hi - lo) * 0.25 or 0.05
+        ax2.fill_between(x, ratio, lo - pad, color=ORANGE, alpha=0.1, linewidth=0, zorder=1)
+        ax2.plot(x, ratio, color=ORANGE, linewidth=1.4, zorder=3)
+        ax2.set_ylim(lo - pad, hi + pad * 2.6)
+        price_axis(ax2, 2, lambda q, _: f"{q:.2f}%")
+        _pane_label(ax2, "외국인 보유율")
+        b.tag(ax2, ratio[-1], f"{ratio[-1]:.2f}%", ORANGE, first=True)
+    for a in b.axes:
+        a.set_xlim(-0.6, len(tr) - 0.2)
+        date_ticks(a, [t["date"] for t in tr])
+    return b.save(path)
 
 
 def _num_pct(s) -> float | None:
@@ -262,83 +219,182 @@ def _num_pct(s) -> float | None:
         return None
 
 
-def finance_table(d: StockData, which: str, path: Path) -> Path | None:
-    data = d.annual if which == "annual" else d.quarter
-    if not data["columns"] or not data["rows"]:
-        return None
-    keep = ("매출액", "영업이익", "당기순이익", "영업이익률", "순이익률", "ROE", "EPS", "PER", "PBR", "부채비율")
-    rows = [(t, v) for t, v in data["rows"] if any(t.startswith(k) for k in keep)] or data["rows"][:8]
-    if all(all(x in ("-", "") for x in v) for _, v in rows):
-        return None
+def finance_row(table: dict, name: str) -> list[float | None]:
+    """실적표에서 한 항목을 숫자로. 열은 table["columns"] 그대로(추정치 포함)."""
+    for t, vals in table.get("rows", []):
+        if t == name:
+            return [_num_pct(v) for v in vals]
+    return [None] * len(table.get("columns", []))
 
-    fig_h = 0.5 + 0.32 * (len(rows) + 1)
-    fig, ax = plt.subplots(figsize=(9.5, fig_h), dpi=DPI)
-    ax.axis("off")
-    tbl = ax.table(cellText=[v for _, v in rows], rowLabels=[t for t, _ in rows],
-                   colLabels=data["columns"], loc="center", cellLoc="right")
-    tbl.auto_set_font_size(False)
-    tbl.set_fontsize(9)
-    tbl.scale(1, 1.25)
-    for (r, c), cell in tbl.get_celld().items():
-        cell.set_edgecolor("#ddd")
-        if r == 0:
-            cell.set_facecolor("#f3f4f6")
-            cell.set_text_props(weight="bold", ha="center")
-        if c == -1:
-            cell.set_text_props(ha="left")
-        txt = cell.get_text().get_text()
-        if r > 0 and c >= 0 and txt.startswith("-") and txt != "-":
-            cell.get_text().set_color(DOWN)
-    unit = "단위: 억원, %, 원 / (E)는 컨센서스 추정치"
-    ax.set_title(("연간" if which == "annual" else "분기") + " 실적   " + unit, fontsize=9, loc="left", color="#555")
-    fig.tight_layout()
-    fig.savefig(path, bbox_inches="tight")
-    plt.close(fig)
-    return path
+
+def finance_view(table: dict) -> dict:
+    """매출액·영업이익이 모두 빈 열(발표 전, 추정치 없음 등)을 뺀 실적표."""
+    cols = table.get("columns") or []
+    a, b = finance_row(table, "매출액"), finance_row(table, "영업이익")
+    keep = [i for i in range(len(cols)) if a[i] is not None or b[i] is not None]
+    return {"columns": [cols[i] for i in keep],
+            "rows": [(t, [v[i] for i in keep]) for t, v in table.get("rows", []) if len(v) == len(cols)]}
+
+
+def period_label(col: str, annual: bool) -> str:
+    """2025.12 → 2025, 분기는 25.3Q. 추정치는 (E)."""
+    y, m = col[:4], col[5:7]
+    est = "(E)" if "(E)" in col else ""
+    if annual or not m.isdigit():
+        return y + est
+    return f"{y[2:]}.{(int(m) + 2) // 3}Q{est}"
+
+
+def finance_chart(d: StockData, path: Path) -> Path | None:
+    """매출액·영업이익 막대. 왼쪽 연간, 오른쪽 분기. 추정치는 빗금."""
+    tables = [(t, annual) for t, annual in ((finance_view(d.annual), True), (finance_view(d.quarter), False))
+              if t["columns"]]
+    if not tables:
+        return None
+    h_head, h_pane, h_gap, h_foot = 0.62, 1.32, 0.34, 0.0
+    H = h_head + h_pane * 2 + h_gap * 2 + h_foot
+    b = Board([0.1], header=h_head, footer=H - h_head - 0.1)
+    b.fig.delaxes(b.axes.pop())
+    b.text_run(LEFT, 0.17, [("매출액 · 영업이익", INK, {"size": 11.5, "weight": "bold", "gap": 0.1}),
+                               (d.name, MUTED, {"size": 8})])
+    widths = [len(t["columns"]) for t, _ in tables]
+    x0, total = LEFT, W - LEFT * 2 - 0.22 * (len(tables) - 1)
+    any_est = False
+    for (t, annual), k in zip(tables, widths):
+        ww = total * k / sum(widths)
+        est = ["(E)" in c for c in t["columns"]]
+        any_est |= any(est)
+        for r, (name, col) in enumerate((("매출액", "#546e8f"), ("영업이익", GREEN))):
+            y0 = H - h_head - h_pane * (r + 1) - h_gap * r
+            ax = b.fig.add_axes([x0 / W, y0 / H, ww / W, h_pane / H])
+            vals = finance_row(t, name)
+            for sp in ("top", "right", "left", "bottom"):
+                ax.spines[sp].set_visible(False)
+            nums = [v for v in vals if v is not None] or [0]
+            top, low = max(max(nums), 0), min(min(nums), 0)
+            sp_ = (top - low) or 1
+            for i, v in enumerate(vals):
+                if v is None:
+                    ax.text(i, sp_ * 0.04, "-", ha="center", fontsize=7.4, color=MUTED)
+                    continue
+                cc = col if v >= 0 else DOWN
+                ax.bar(i, v, width=0.62, color=cc if not est[i] else "white", edgecolor=cc, linewidth=0.9,
+                       hatch="//////" if est[i] else None, zorder=3)
+                ax.text(i, v + sp_ * (0.05 if v >= 0 else -0.05), eok(v), ha="center",
+                        va="bottom" if v >= 0 else "top", fontsize=7.2 if k <= 6 else 6.4,
+                        color=INK if v >= 0 else DOWN, weight="bold")
+            ax.axhline(0, color=LINE if low == 0 else GRAY, linewidth=1, zorder=2)
+            ax.set_xlim(-0.55, k - 0.45)
+            ax.set_ylim(low - sp_ * (0.2 if low < 0 else 0.02), top + sp_ * 0.36)
+            ax.set_yticks([])
+            ax.set_xticks(range(k))
+            ax.set_xticklabels([period_label(c, annual) for c in t["columns"]])
+            ax.tick_params(colors=MUTED, labelsize=7.2, length=0, pad=3)
+            ax.text(0, 1.0, f"{'연간' if annual else '분기'} {name}", transform=ax.transAxes, fontsize=8.2,
+                    weight="bold", color=INK, va="top")
+        x0 += ww + 0.22
+    legend = [("■", "#546e8f"), ("매출액", MUTED, {"gap": 0.13}), ("■", GREEN), ("영업이익", MUTED, {"gap": 0.13})]
+    if any(v is not None and v < 0 for t, _ in tables for v in finance_row(t, "영업이익")):
+        legend += [("■", DOWN), ("적자", MUTED, {"gap": 0.13})]
+    if any_est:
+        legend += [("빗금·(E)는 증권사 추정치", MUTED)]
+    b.text_run(LEFT, 0.42, legend, 7.8)
+    return b.save(path)
 
 
 def build_all(d: StockData, outdir: Path) -> dict[str, Path]:
     outdir.mkdir(parents=True, exist_ok=True)
     made = {
-        # 상장한 지 얼마 안 돼 일봉이 적으면 200일 차트는 30일 차트와 같으므로 생략
+        # 상장한 지 얼마 안 돼 일봉이 적으면 200일 차트는 40일 차트와 같으므로 생략
         "chart_200": price_chart(d, 200, outdir / "chart_200.png") if len(d.daily) > 45 else None,
         "chart_30": price_chart(d, 40, outdir / "chart_30.png", detail=True),
         "flow": flow_chart(d, outdir / "flow.png"),
-        "table_1": finance_table(d, "annual", outdir / "table_1.png"),
-        "table_2": finance_table(d, "quarter", outdir / "table_2.png"),
+        "finance": finance_chart(d, outdir / "finance.png"),
     }
     return {k: v for k, v in made.items() if v}
 
 
+# ---------------------------------------------------------------- 메인(대표) 이미지: 어두운 배경의 차트
+
+BG, D_GRID, D_INK, D_MUTED = "#131722", "#1f2533", "#ffffff", "#9aa1b1"
+D_UP, D_DOWN, D_GOLD = "#ff4d5e", "#4c8dff", "#ffc83d"
+
+
+class Cover:
+    """900×600 대표 이미지. 위쪽 글자, 아래쪽 차트. 목록에서 정사각형으로 잘려도 이름이 보이게 왼쪽부터 쓴다."""
+
+    def __init__(self, label: str, date: str):
+        self.fig = plt.figure(figsize=(9, 6), dpi=133.4, facecolor=BG)
+        self.text(0.05, 0.925, label, D_GOLD, 17, "bold")
+        self.text(0.95, 0.925, date, D_MUTED, 14, ha="right")
+        self.text(0.95, 0.045, BRAND, D_MUTED, 12, ha="right")
+
+    def text(self, x, y, s, color, size, weight="medium", ha="left"):
+        return self.fig.text(x, y, s, color=color, fontsize=size, weight=weight, ha=ha, va="center")
+
+    def fit(self, x, y, s, color, size, max_w, weight="bold", ha="left"):
+        """폭(그림 비율)에 맞을 때까지 글자를 줄인다."""
+        t = self.text(x, y, s, color, size, weight, ha)
+        r = self.fig.canvas.get_renderer()
+        while size > 14 and t.get_window_extent(r).width > max_w * self.fig.bbox.width:
+            size -= 1
+            t.set_fontsize(size)
+        return t
+
+    def change(self, v: float, nd: int = 2) -> str:
+        """오른쪽 위 큰 등락률. 쓴 색을 돌려준다."""
+        col = D_UP if v > 0 else D_DOWN if v < 0 else D_MUTED
+        self.fit(0.95, 0.815, f"{'▲ ' if v > 0 else '▼ ' if v < 0 else ''}{abs(v):.{nd}f}%", col, 40, 0.36, ha="right")
+        return col
+
+    def pane(self, rect):
+        ax = self.fig.add_axes(rect, facecolor=BG)
+        for sp in ax.spines.values():
+            sp.set_visible(False)
+        ax.yaxis.tick_right()
+        ax.tick_params(colors=D_MUTED, labelsize=11, length=0)
+        ax.grid(color=D_GRID, linewidth=1)
+        ax.set_axisbelow(True)
+        return ax
+
+    def save(self, path: Path) -> Path:
+        self.fig.savefig(path, facecolor=BG)
+        plt.close(self.fig)
+        return path
+
+
 def thumbnail(d: StockData, keyword: str, score: int | None, date: str, path: Path) -> Path:
-    """글 대표 이미지(목록 썸네일). 종목명·등락률·핵심 키워드·AI 점수."""
+    """메인 이미지: 종목명·등락률 + 최근 60일 캔들 차트."""
     wk = d.extra.get("weekly")
     pct = wk["change_pct"] if wk else d.change_pct
-    up = pct >= 0
-    accent = UP if up else DOWN
-    fig = plt.figure(figsize=(9, 6), dpi=100)
-    fig.patch.set_facecolor("#111827")
-    ax = fig.add_axes([0, 0, 1, 1])
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.axis("off")
-    ax.add_patch(matplotlib.patches.Rectangle((0, 0.93), 1, 0.07, color=accent))
-    ax.text(0.05, 0.965, "주간 인기 종목 분석" if wk else "HOT 이슈 종목 분석", color="white", fontsize=17, weight="bold", va="center")
-    ax.text(0.95, 0.965, date, color="white", fontsize=14, va="center", ha="right")
-    name_size = 44 if len(d.name) <= 8 else 34 if len(d.name) <= 12 else 26
-    ax.text(0.05, 0.75, d.name, color="white", fontsize=name_size, weight="bold", va="center")
-    ax.text(0.05, 0.62, f"{d.code} · {d.market} · {d.industry_name or ''}", color="#9ca3af", fontsize=15, va="center")
-    arrow = "▲" if up else "▼"
-    ax.text(0.05, 0.44, f"{arrow} {pct:+.2f}%", color=accent, fontsize=48, weight="bold", va="center")
-    ax.text(0.05, 0.31, f"{d.price:,}원", color="white", fontsize=24, va="center")
-    if keyword:
-        ax.text(0.05, 0.16, f"# {keyword}", color="#fbbf24", fontsize=22, weight="bold", va="center")
-    if score is not None:
-        ax.add_patch(matplotlib.patches.Circle((0.82, 0.38), 0.13, color="#1f2937", ec=accent, lw=4,
-                                               transform=ax.transData))
-        ax.text(0.82, 0.41, f"{score}", color="white", fontsize=40, weight="bold", ha="center", va="center")
-        ax.text(0.82, 0.31, "AI 점수 / 100", color="#9ca3af", fontsize=12, ha="center", va="center")
-    ax.text(0.95, 0.05, "주식투자 비법노트_Y스탁", color="#6b7280", fontsize=12, ha="right", va="center")
-    fig.savefig(path, facecolor=fig.get_facecolor())
-    plt.close(fig)
-    return path
+    cv = Cover("주간 인기 종목" if wk else "HOT 이슈 종목", date)
+    cv.fit(0.05, 0.815, d.name, D_INK, 42, 0.5)
+    cv.text(0.05, 0.722, f"{d.code} · {d.market}" + (f" · {d.industry_name}" if d.industry_name else ""), D_MUTED, 14)
+    col = cv.change(pct)
+    cv.text(0.95, 0.722, ("이번 주 · " if wk else "") + f"{d.price:,}원", D_INK, 16, ha="right")
+    rows = d.daily[-60:]
+    if len(rows) >= 5:
+        ax = cv.pane([0.05, 0.225, 0.83, 0.445])
+        candles(ax, rows, D_UP, D_DOWN, wick=1.6)
+        closes = [r[4] for r in d.daily]
+        seg = _ma(closes, 20)[-len(rows):]
+        ax.plot(range(len(rows)), [float("nan") if s is None else s for s in seg], color=D_GOLD, linewidth=1.8, zorder=4)
+        lo, hi = min(r[3] for r in rows), max(r[2] for r in rows)
+        sp = hi - lo or 1
+        ax.set_ylim(lo - sp * 0.06, hi + sp * 0.06)
+        ax.set_xlim(-1, len(rows))
+        price_axis(ax, 4)
+        ax.axhline(rows[-1][4], color=col, linewidth=1.2, linestyle=(0, (2, 2)), zorder=2)
+        axv = cv.pane([0.05, 0.12, 0.83, 0.09])
+        axv.bar(range(len(rows)), [r[5] for r in rows], color=[D_UP if r[4] >= r[1] else D_DOWN for r in rows],
+                width=0.72, alpha=0.55, linewidth=0)
+        axv.set_xlim(-1, len(rows))
+        axv.set_yticks([])
+        axv.grid(False)
+        for a in (ax, axv):
+            date_ticks(a, [r[0] for r in rows])
+            a.tick_params(labelbottom=False)
+    foot = (f"# {keyword}" if keyword else "") + (f"   AI 점수 {score}/100" if score is not None else "")
+    if foot:
+        cv.fit(0.05, 0.05, foot.strip(), D_GOLD, 17, 0.6)
+    return cv.save(path)
