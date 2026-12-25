@@ -143,7 +143,33 @@ def _category_id(page: Page, name: str) -> int:
     return 0
 
 
-def _upload(page: Page, path: Path) -> str:
+def _png_size(path: Path) -> tuple[int, int]:
+    b = path.read_bytes()[16:24]
+    return int.from_bytes(b[:4], "big"), int.from_bytes(b[4:], "big")
+
+
+def _image_tag(data: dict, path: Path, title: str) -> tuple[str, str | None]:
+    """업로드 응답 → (본문에 넣을 태그, 대표이미지 값).
+
+    티스토리 편집기와 같은 치환자([##_Image|kage@키/파일명|...]) 로 넣는다. 응답의 url 은 월말에 만료되는
+    서명 주소라 <img> 로 그대로 박으면 안 되고, 치환자라야 티스토리가 볼 때마다 주소를 새로 만들어 준다.
+    """
+    if data.get("key") and data.get("filename"):
+        kage = f"kage@{data['key']}/{data['filename']}"
+        w, h = _png_size(path)
+        alt = re.sub(r'["|<>\[\]\\]', " ", title).strip()
+        attrs = json.dumps({"originWidth": w, "originHeight": h, "style": "alignCenter", "alt": alt,
+                            "filename": path.name}, ensure_ascii=False, separators=(",", ":"))
+        return f"<p>[##_Image|{kage}|CDM|1.3|{attrs}_##]</p>", kage
+    if data.get("replacer"):
+        return f"<p>{data['replacer']}</p>", None
+    if data.get("url"):
+        print("[경고] 업로드 응답에 key 가 없어 이미지 주소를 그대로 넣습니다 (나중에 만료될 수 있음)", flush=True)
+        return f'<p><img src="{data["url"]}" alt="{path.stem}"/></p>', None
+    raise TistoryError(f"이미지 업로드 응답을 해석할 수 없음: {str(data)[:300]}")
+
+
+def _upload(page: Page, path: Path, title: str) -> tuple[str, str | None]:
     r = page.request.post(
         f"{BASE}/manage/post/attach.json",
         multipart={"file": {"name": path.name, "mimeType": "image/png", "buffer": path.read_bytes()}},
@@ -152,12 +178,7 @@ def _upload(page: Page, path: Path) -> str:
     text = r.text()
     if not r.ok:
         raise TistoryError(f"이미지 업로드 실패 {r.status}: {text[:300]}")
-    data = json.loads(text)
-    if data.get("replacer"):
-        return f"<p>{data['replacer']}</p>"
-    if data.get("url"):
-        return f'<p><img src="{data["url"]}" alt="{path.stem}"/></p>'
-    raise TistoryError(f"이미지 업로드 응답을 해석할 수 없음: {text[:300]}")
+    return _image_tag(json.loads(text), path, title)
 
 
 def publish(title: str, html: str, images: dict[str, Path], tags: list[str],
@@ -192,8 +213,12 @@ def publish(title: str, html: str, images: dict[str, Path], tags: list[str],
             page.goto(f"{BASE}/manage/newpost/", wait_until="domcontentloaded")
             page.wait_for_timeout(3000)
 
+            thumb = None
             for key, path in images.items():
-                html = html.replace("{{IMG:%s}}" % key, _upload(page, path))
+                tag, kage = _upload(page, path, title)
+                html = html.replace("{{IMG:%s}}" % key, tag)
+                if kage and (key == "thumb" or not thumb):
+                    thumb = kage
                 print(f"[이미지] {key} 업로드", flush=True)
 
             cat_id = int(os.environ.get("TISTORY_CATEGORY_ID") or 0) or \
@@ -213,6 +238,7 @@ def publish(title: str, html: str, images: dict[str, Path], tags: list[str],
                 "cclCommercial": 0,
                 "cclDerive": 0,
                 "type": "post",
+                "thumbnail": thumb,
                 "attachments": [],
                 "recaptchaValue": "",
                 "draftSequence": None,
@@ -310,18 +336,15 @@ def publish_requests(title: str, html: str, images: dict[str, Path], tags: list[
     print("[로그인] 성공 (요청 방식)", flush=True)
     s.get(f"{BASE}/manage/newpost/", timeout=30)
 
+    thumb = None
     for key, path in images.items():
         r = s.post(f"{BASE}/manage/post/attach.json", timeout=60,
                    files={"file": (path.name, path.read_bytes(), "image/png")})
         if not r.ok:
             raise TistoryError(f"이미지 업로드 실패 {r.status_code}: {r.text[:300]}")
-        data = r.json()
-        if data.get("replacer"):
-            tag = f"<p>{data['replacer']}</p>"
-        elif data.get("url"):
-            tag = f'<p><img src="{data["url"]}" alt="{path.stem}"/></p>'
-        else:
-            raise TistoryError(f"이미지 업로드 응답을 해석할 수 없음: {r.text[:300]}")
+        tag, kage = _image_tag(r.json(), path, title)
+        if kage and (key == "thumb" or not thumb):
+            thumb = kage
         html = html.replace("{{IMG:%s}}" % key, tag)
         print(f"[이미지] {key} 업로드", flush=True)
 
@@ -344,7 +367,7 @@ def publish_requests(title: str, html: str, images: dict[str, Path], tags: list[
         "visibility": 20 if visibility == "public" else 0, "category": cat_id,
         "tag": ",".join(tags), "published": 1, "password": "", "uselessMarginForEntry": 1,
         "daumLike": "401", "cclCommercial": 0, "cclDerive": 0, "type": "post",
-        "attachments": [], "recaptchaValue": "", "draftSequence": None,
+        "thumbnail": thumb, "attachments": [], "recaptchaValue": "", "draftSequence": None,
     }
     import requests
     try:
