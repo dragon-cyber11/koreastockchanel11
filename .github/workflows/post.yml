@@ -98,6 +98,10 @@ jobs:
             python main.py --check-login
             exit $?
           fi
+          if [ "$EVENT" = "push" ] && grep -qw "probe" .github/trigger.txt; then
+            python scripts/probe_editor.py
+            exit $?
+          fi
           if [ "$EVENT" = "schedule" ] || [ "$MODE" = "runner" ]; then
             export POST_VISIBILITY=public
             python scripts/runner.py
