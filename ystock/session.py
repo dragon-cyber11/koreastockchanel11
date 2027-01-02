@@ -1,7 +1,8 @@
 """티스토리 로그인 쿠키 유지.
 
-티스토리 세션은 한동안 아무 요청이 없으면 풀리는 것으로 보인다. 그래서 실행기(runner.py)가
-  1) 15분마다 실제 브라우저로 관리 페이지를 열어 세션을 살려 두고 (browser_keepalive),
+티스토리 세션은 몇 시간 동안 아무 요청이 없으면 풀린다 (24분 공백은 괜찮았고 5시간 40분 공백 뒤에는 풀려 있었다).
+그래서 실행기(runner.py)가
+  1) 10분마다 관리 페이지를 열어 세션을 살려 두고 (keepalive), 접속이 안 되는 서버면 바로 다른 서버로 넘기고,
   2) 티스토리가 쿠키를 새로 내주면 그 값을 GitHub 시크릿 TISTORY_COOKIE 에 다시 저장해
      (save_secret, SECRET_WRITE_TOKEN 필요) 6시간마다 바뀌는 다음 실행기도 최신 쿠키로 시작하게 하고,
   3) 그래도 로그인이 풀리면 저장소에 이슈를 열어 메일 알림이 가게 한다 (alert).
@@ -144,7 +145,7 @@ def alert(logged_out: bool):
                 f"@{owner} 자동 발행이 멈췄습니다. 아래 순서로 쿠키를 갱신하면 15분 안에 자동으로 다시 시작되고 "
                 f"밀린 글도 채웁니다. 이 이슈는 저절로 닫힙니다.\n\n"
                 f"1. 크롬 **시크릿 창**(Ctrl+Shift+N)에서 티스토리 로그인 (카카오 로그인 화면에서 '로그인 상태 유지' 체크)\n"
-                f"2. https://ystock77.tistory.com/manage 열고 F12 → Network → 새로고침 → `manage` 요청 → Request Headers 의 `cookie:` 값 전체 복사\n"
+                f"2. https://ystock77.tistory.com/manage 열고 F12 → Network → 새로고침 → `manage` 요청 → Request Headers 의 `cookie:` 에서 `TSSESSION=` 뒤의 값 복사 (줄 전체를 넣어도 됩니다)\n"
                 f"3. 아래 시크릿에 붙여넣기\n"
                 f"4. 시크릿 창은 **로그아웃 누르지 말고** 그냥 닫기\n\n"
                 f"https://github.com/{repo}/settings/secrets/actions/TISTORY_COOKIE")})

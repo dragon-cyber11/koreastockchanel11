@@ -15,6 +15,8 @@ GitHub 예약 실행(cron)은 이 계정에서 몇 시간씩 늦거나 빠진다
   - 밀린 게 여러 개면 MIN_GAP 분 간격으로 따라잡는다. END 가 지나면 그날은 끝.
   - 로그인 실패(쿠키 만료 등): 시크릿은 잡이 시작될 때만 읽히므로, 잠시 기다렸다가
     새 실행기를 띄워 새 시크릿으로 다시 시도한다.
+  - GitHub 서버 중에는 티스토리에 아예 접속이 안 되는 곳이 있다. 그런 서버에 걸리면 낮이든 밤이든 몇 분 안에
+    다른 서버로 넘긴다. (2027-01-01 새벽, 접속 안 되는 서버에서 5시간 반을 버티다 로그인이 풀린 적이 있다)
 """
 
 from __future__ import annotations
@@ -41,15 +43,17 @@ MAX_RUN = 5 * 60 + 30   # 이만큼 돌면 다음 실행기를 띄우고 종료(
 LOGIN_RETRY = 5         # 로그인 실패 시 이만큼 기다렸다가 새 실행기(새 서버·IP)로 재시도(분)
 LOGIN_RETRY_LONG = 10   # 여러 번 실패하면 이 간격으로
 MAX_FAILS = 3           # 하루에 이만큼 연속 실패하면 그날은 쉼
-KEEPALIVE = 10          # 이 간격(분)마다 브라우저로 티스토리 세션을 살려 둠
+KEEPALIVE = 10          # 이 간격(분)마다 티스토리 세션을 살려 둠
+BLOCKED_LIMIT = 3       # 티스토리 접속이 연속으로 이만큼 안 되면(1분 간격 확인) 다른 서버로 넘김
+BLOCKED_LIMIT_LONG = 10  # 서버를 여러 번 바꿔도 안 되면(티스토리 장애) 이만큼 기다렸다가 넘김
 
 BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 RUN_ID = os.environ.get("GITHUB_RUN_ID", "")
-_HANDOFF = os.environ.get("HANDOFF_FROM", "")      # "이전 실행기 id[:같은 날 로그인 재시도 횟수]"
-HANDOFF_FROM = _HANDOFF.split(":")[0]               # 나를 띄운 이전 실행기 (기다리지 않음)
-LOGIN_TRIES = int(_HANDOFF.split(":")[1]) if ":" in _HANDOFF else 0
-CATCHUP_DATE = os.environ.get("CATCHUP_DATE", "")  # 이 날짜(KST)는 시간 상관없이 하루 몫을 바로 채움
+# "이전 실행기 id[:재시도 횟수[:따라잡기 날짜]]"
+HANDOFF_FROM, _tries, _catchup = (os.environ.get("HANDOFF_FROM", "") + "::").split(":")[:3]
+LOGIN_TRIES = int(_tries or 0)                      # 로그인·접속 실패로 실행기를 연달아 바꾼 횟수
+CATCHUP_DATE = os.environ.get("CATCHUP_DATE", "") or _catchup  # 이 날짜(KST)는 시간 상관없이 하루 몫을 바로 채움
 MARKET_POST = os.environ.get("MARKET_POST", "1") != "0"  # 평일 장 마감 시황 글 (끄려면 변수 MARKET_POST=0)
 CATCHUP_GAP = 3                                      # 그때 글 사이 간격(분)
 
@@ -131,6 +135,7 @@ class Keeper:
         self.alive = False
         self.last = 0.0
         self.saved_at = 0.0
+        self.blocked = 0  # 이 서버에서 티스토리 접속이 연속으로 안 된 횟수
         self.tick(force=True, first=True)
 
     def _check(self) -> tuple[bool, str]:
@@ -152,14 +157,15 @@ class Keeper:
 
     def tick(self, force: bool = False, first: bool = False):
         self.adopt_fresh()
-        if not force and time.monotonic() - self.last < KEEPALIVE * 60:
+        if not force and time.monotonic() - self.last < (1 if self.blocked else KEEPALIVE) * 60:
             return
         self.last = time.monotonic()
         ok, updated = self._check() if self.cookie else (False, "")
         if ok is None:
-            if first:
-                log("로그인 세션: 이 서버에서 티스토리 접속 안 됨 (확인 불가)")
+            self.blocked += 1
+            log(f"로그인 세션: 이 서버에서 티스토리 접속 안 됨 (연속 {self.blocked}번)")
             return
+        self.blocked = 0
         if first or ok != self.alive:
             log(f"로그인 세션: {'정상' if ok else '풀림 - TISTORY_COOKIE 갱신 필요'}")
             # 서버(IP)에 따라 잠깐 안 되는 경우가 많아, 여러 서버에서 계속 안 될 때만 알림 (메일 폭탄 방지)
@@ -199,10 +205,17 @@ def record_universe():
 
 def handoff(reason: str, tries: int = 0):
     log(f"{reason} → 다음 실행기를 띄우고 종료")
-    if REPO:
-        tag = f"{RUN_ID}:{tries}" if tries else RUN_ID
-        sh("gh", "workflow", "run", "post.yml", "--repo", REPO, "--ref", BRANCH,
-           "-f", "mode=runner", "-f", f"handoff={tag}", check=False)
+    if not REPO:
+        return
+    tag = f"{RUN_ID}:{tries}:{CATCHUP_DATE}".rstrip(":")
+    for i in range(6):  # 여기서 실패하면 사슬이 끊겨 몇 시간 뒤 비상 예약 실행까지 멈추므로 꼭 띄운다
+        try:
+            sh("gh", "workflow", "run", "post.yml", "--repo", REPO, "--ref", BRANCH,
+               "-f", "mode=runner", "-f", f"handoff={tag}")
+            return
+        except RuntimeError as e:
+            log(f"다음 실행기 띄우기 실패 ({i + 1}번째): {str(e)[-200:]}")
+            time.sleep(20 * (i + 1))
 
 
 def login_retry(rc: int):
@@ -234,6 +247,10 @@ def main():
             return
 
         keeper.tick()
+        if keeper.blocked >= (BLOCKED_LIMIT if LOGIN_TRIES < 6 else BLOCKED_LIMIT_LONG):
+            # 글 올릴 차례가 아니어도 바로 넘긴다. 오래 접속하지 않으면 로그인이 풀린다.
+            handoff("이 서버에서 티스토리 접속이 안 됨", LOGIN_TRIES + 1)
+            return
         t = now()
         today = t.strftime("%Y-%m-%d")
         catchup = CATCHUP_DATE == today
